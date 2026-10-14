@@ -108,8 +108,8 @@ test("preview network failure bounds displayed text and retains full decrypted c
   await result.rendered;
   const pre = result.output.children.find((el) => el.tag === "pre");
   assert.ok(pre, "fallback contains preformatted text");
-  assert.equal(pre.children[0].textContent.length, 20000);
-  assert.equal(pre.children[0].textContent, text.slice(0, 20000));
+  assert.equal(pre.children[0].textContent.length, 100000);
+  assert.equal(pre.children[0].textContent, text.slice(0, 100000));
   assert.ok(
     result.output.children.some(
       (el) => el.tag === "p" && /Large paste/.test(el.textContent),

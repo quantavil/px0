@@ -122,7 +122,8 @@ export function renderMarkdown(
 ): string {
   if (!md) return "";
   if (stripRasterDataUrls(md).length > MAX_RENDER_CHARS) {
-    return `<p class="large-paste-note">Large paste — showing the first 20,000 characters as text. Copy or download to get the complete paste.</p><pre class="large-paste-excerpt"><code>${sanitizeHtml(md.slice(0, MAX_RENDER_CHARS))}</code></pre>`;
+    const bound = MAX_RENDER_CHARS.toLocaleString("en-US");
+    return `<p class="large-paste-note">Large paste — showing the first ${bound} characters as text. Copy or download to get the complete paste.</p><pre class="large-paste-excerpt"><code>${sanitizeHtml(md.slice(0, MAX_RENDER_CHARS))}</code></pre>`;
   }
   if (!md.trim()) return "";
 

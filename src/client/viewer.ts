@@ -343,8 +343,7 @@ async function initPageViewer() {
     if (stripRasterDataUrls(plaintext).length > MAX_RENDER_CHARS) {
       const note = document.createElement("p");
       note.className = "large-paste-note";
-      note.textContent =
-        "Large paste — showing the first 20,000 characters as text. Copy or download to get the complete paste.";
+      note.textContent = `Large paste — showing the first ${MAX_RENDER_CHARS.toLocaleString("en-US")} characters as text. Copy or download to get the complete paste.`;
       outputEl.appendChild(note);
     }
     const pre = document.createElement("pre");

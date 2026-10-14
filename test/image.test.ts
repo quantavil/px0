@@ -116,10 +116,10 @@ Second image:
     expect(out).not.toContain("alert(1)");
   });
 
-  test("renders large WebP image data URI (>20KB) without triggering large-paste excerpt", () => {
-    // 25KB WebP data URL simulating an actual compressed screenshot
-    const largeDataUrl = `data:image/webp;base64,${"UklGR".repeat(5000)}`;
-    expect(largeDataUrl.length).toBeGreaterThan(20000);
+  test("renders large WebP image data URI (>100KB) without triggering large-paste excerpt", () => {
+    // ~100KB WebP data URL simulating an actual compressed screenshot
+    const largeDataUrl = `data:image/webp;base64,${"UklGR".repeat(20000)}`;
+    expect(largeDataUrl.length).toBeGreaterThan(100000);
 
     const md = `
 # My Screenshot
@@ -138,7 +138,7 @@ Here is the uploaded image:
   });
 
   test("renders inline large WebP image data URI without triggering large-paste excerpt", () => {
-    const largeDataUrl = `data:image/webp;base64,${"UklGR".repeat(5000)}`;
+    const largeDataUrl = `data:image/webp;base64,${"UklGR".repeat(20000)}`;
     const md = `![inline screenshot](${largeDataUrl})`;
 
     const rendered = renderMarkdown(md);
@@ -149,7 +149,7 @@ Here is the uploaded image:
 
   test("bounded excerpt triggers when non-image markdown text exceeds MAX_RENDER_CHARS", () => {
     const largeDataUrl = `data:image/webp;base64,${"UklGR".repeat(1000)}`;
-    const denseText = "Line of text content here.\n".repeat(1000); // 27,000 chars of text
+    const denseText = "Line of text content here.\n".repeat(4000); // ~108,000 chars of text
     const md = `${denseText}\n![pic][fig-1]\n[fig-1]: ${largeDataUrl}`;
 
     const rendered = renderMarkdown(md);

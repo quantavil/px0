@@ -38,13 +38,13 @@ test.describe("Client-Side WebP Image Compression & Reference Link Insertion", (
     await expect(viewerImg).toBeVisible();
   });
 
-  test("large image draft exceeding 20,000 characters renders image in preview and viewer without triggering large-paste note", async ({
+  test("large image draft exceeding 100,000 characters renders image in preview and viewer without triggering large-paste note", async ({
     page,
   }) => {
     await page.goto("/");
-    const largeDataUrl = `data:image/webp;base64,${"UklGR".repeat(5000)}`;
+    const largeDataUrl = `data:image/webp;base64,${"UklGR".repeat(20000)}`;
     const md = `![photo][fig-1]\n\n[fig-1]: ${largeDataUrl}\n`;
-    expect(md.length).toBeGreaterThan(20000);
+    expect(md.length).toBeGreaterThan(100000);
 
     const editor = page.locator("#content");
     await editor.evaluate((el: HTMLTextAreaElement, val: string) => {
@@ -69,7 +69,7 @@ test.describe("Client-Side WebP Image Compression & Reference Link Insertion", (
     page,
   }) => {
     await page.goto("/");
-    const largeDataUrl = `data:image/webp;base64,${"UklGR".repeat(5000)}`;
+    const largeDataUrl = `data:image/webp;base64,${"UklGR".repeat(20000)}`;
     const md = `![encrypted photo][fig-1]\n\n[fig-1]: ${largeDataUrl}\n`;
 
     const editor = page.locator("#content");

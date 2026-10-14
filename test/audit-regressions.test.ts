@@ -55,7 +55,7 @@ test("large Markdown renders a bounded readable excerpt instead of an enormous D
     "## Heading\n\n```js\nconst x = 42;\n```\n\n".repeat(30000),
   );
   expect(html).toContain("Large paste");
-  expect(html.length).toBeLessThan(100000);
+  expect(html.length).toBeLessThan(200000);
 });
 
 test("scripts can revalidate cached copies without caching private pastes", async () => {

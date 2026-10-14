@@ -46,7 +46,7 @@ test('a failed preview download displays a bounded excerpt and retains full down
   await page.route('**/static/preview.js', route => route.abort());
   await page.goto(url);
   await expect(page.locator('#output .large-paste-note')).toContainText('Large paste');
-  await expect(page.locator('#output pre code')).toHaveText(text.slice(0, 20000));
+  await expect(page.locator('#output pre code')).toHaveText(text.slice(0, 100000));
   await expect(page.locator('#output script')).toHaveCount(0);
   await expect(page.locator('#copyContentBtn')).toBeVisible();
   const pending = page.waitForEvent('download');
