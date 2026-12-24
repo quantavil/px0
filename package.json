@@ -9,7 +9,7 @@
     "prestart": "bun run build",
     "start": "bun test/e2e-server.ts",
     "build": "bun run build:client && bun run build:css",
-    "build:client": "bun build src/client/landing.ts src/client/viewer.ts src/client/preview.ts src/client/qr.ts src/client/theme.ts --target=browser --outdir=public --external=\"/static/*\" --minify",
+    "build:client": "bun build src/client/landing.ts src/client/viewer.ts src/client/pastes-page.ts src/client/preview.ts src/client/qr.ts src/client/theme.ts --target=browser --outdir=public --external=\"/static/*\" --minify",
     "build:css": "bun scripts/build-css.ts",
     "deploy": "wrangler deploy",
     "check": "tsc --noEmit",

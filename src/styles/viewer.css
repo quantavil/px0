@@ -63,7 +63,7 @@
 
   .burn-notice {
     width: calc(100% - 2rem);
-    max-width: 72ch;
+    max-width: 100ch;
     margin: 1rem auto 0;
     padding: 0.7rem 1rem;
     border: 1px solid var(--danger-line);
@@ -85,7 +85,7 @@
   }
 
   .viewer-body {
-    max-width: 72ch;
+    max-width: 100ch;
     margin-inline: auto;
     font-size: 1.125rem;
 

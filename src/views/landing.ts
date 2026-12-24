@@ -40,7 +40,7 @@ export function landingPage(theme: Theme) {
             <div class="topbar-actions">
               <button type="button" id="btnUpload" class="btn-action" title="Add an image or open a text file" aria-label="Add image or open file">${raw(imageIcon)}</button>
               <input type="file" id="imageInput" accept="image/png,image/jpeg,image/webp,image/gif,text/*,.md,.markdown,.txt,.log,.json,.js,.mjs,.ts,.tsx,.jsx,.py,.rs,.go,.html,.css,.sh,.c,.h,.cpp,.java,.sql,.yaml,.yml,.toml" multiple class="sr-only" tabindex="-1" aria-hidden="true">
-              <button type="button" id="btnPastes" class="btn-action" title="My pastes" aria-label="My pastes" aria-haspopup="dialog">${raw(listIcon)}</button>
+              <a href="/pastes" id="btnPastes" class="btn-action" title="My pastes" aria-label="My pastes">${raw(listIcon)}</a>
               ${themeToggle(theme)}
               <a href="/" id="newPasteLink" class="btn-action" title="New Paste" aria-label="New Paste">${raw(plusIcon)}</a>
             </div>

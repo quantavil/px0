@@ -229,3 +229,23 @@ describe("command-line clients", () => {
     expect((await remove("old-token")).status).toBe(200);
   });
 });
+
+test("bulk delete removes only pastes whose token matches", async () => {
+  const mine = await create("one");
+  const other = await create("two");
+  const response = await app.request("/api/pastes/delete", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      pastes: [
+        { id: mine.id, token: mine.deleteToken },
+        { id: other.id, token: "wrong" },
+        { id: "yCwzRWpC", token: "legacy" },
+      ],
+    }),
+  });
+  const { gone } = (await response.json()) as { gone: string[] };
+  expect(gone.sort()).toEqual([mine.id, "yCwzRWpC"].sort());
+  expect((await app.request(`/raw/${mine.id}`)).status).toBe(404);
+  expect((await app.request(`/raw/${other.id}`)).status).toBe(200);
+});

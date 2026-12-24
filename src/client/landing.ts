@@ -5,7 +5,6 @@ import { byId } from "./landing/dom";
 import { createDrafts } from "./landing/drafts";
 import { applyEdit, listEdit, wrapEdit } from "./landing/editor";
 import { createLanguagePicker } from "./landing/language";
-import { showMyPastes } from "./landing/my-pastes";
 import { createPreviewPane } from "./landing/preview-pane";
 import { createStatus } from "./landing/status";
 import { bindSubmit } from "./landing/submit";
@@ -201,7 +200,12 @@ function initLanding() {
     language.reset();
     drafts.startFresh();
   });
-  byId("btnPastes").addEventListener("click", showMyPastes);
+  // With draft saving off, leaving this page would lose the text.
+  byId<HTMLAnchorElement>("btnPastes").addEventListener("click", (event) => {
+    const keep =
+      !byId<HTMLInputElement>("draftPreference").checked && textarea.value;
+    (event.currentTarget as HTMLAnchorElement).target = keep ? "_blank" : "";
+  });
   byId("curlExample").textContent =
     `curl --data-binary @notes.md "${window.location.origin}/api/paste?ttl=1d"`;
 

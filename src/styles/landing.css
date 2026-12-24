@@ -89,7 +89,7 @@
       }
 
       & .preview-pane > * {
-        max-width: 72ch;
+        max-width: 110ch;
         margin-inline: auto;
       }
     }
@@ -361,41 +361,6 @@
 
     &:empty {
       display: none;
-    }
-  }
-
-  /* My pastes */
-  .paste-list {
-    list-style: none;
-    display: flex;
-    flex-direction: column;
-    gap: 0.5rem;
-  }
-
-  .paste-item {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    padding: 0.5rem 0.6rem;
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
-    background: var(--surface-2);
-
-    & .paste-item-text {
-      flex: 1;
-      min-width: 0;
-    }
-
-    & a {
-      display: block;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-      color: var(--text);
-    }
-
-    & small {
-      color: var(--text-dim);
     }
   }
 

@@ -6,6 +6,7 @@ import { hashToken, type PasteRecord } from "./paste-store";
 export { PasteStore } from "./paste-store";
 
 import landingJs from "../public/landing.js" with { type: "text" };
+import pastesPageJs from "../public/pastes-page.js" with { type: "text" };
 import previewJs from "../public/preview.js" with { type: "text" };
 import qrJs from "../public/qr.js" with { type: "text" };
 import themeJs from "../public/theme.js" with { type: "text" };
@@ -24,6 +25,7 @@ import {
 import { burnPage } from "./views/burn";
 import { landingPage } from "./views/landing";
 import { notFoundPage } from "./views/not-found";
+import { pastesPage } from "./views/pastes";
 import { viewerPage } from "./views/viewer";
 
 type AppContext = Context<{ Bindings: Env }>;
@@ -142,6 +144,7 @@ app.get("/favicon.ico", (c) => {
 for (const [path, script] of [
   ["landing", landingJs],
   ["viewer", viewerJs],
+  ["pastes-page", pastesPageJs],
   ["preview", previewJs],
   ["qr", qrJs],
   ["theme", themeJs],
@@ -185,6 +188,51 @@ const notFound = (c: AppContext, headers?: Record<string, string>) =>
 app.get("/", (c) => {
   return c.html(landingPage(themeOf(c)));
 });
+
+// Pastes made in this browser; the list itself lives in localStorage.
+app.get("/pastes", (c) => c.html(pastesPage(themeOf(c))));
+
+// Bulk delete, so "Delete all" costs one rate-limit hit per batch.
+const MAX_BULK_DELETE = 25;
+app.post(
+  "/api/pastes/delete",
+  bodyLimit({
+    maxSize: 8 * 1024,
+    onError: (c) => c.json({ error: "Request body too large" }, 413),
+  }),
+  async (c) => {
+    const ip = c.req.header("cf-connecting-ip") || "127.0.0.1";
+    if (await checkRateLimit(c.env, ip)) {
+      return c.json(
+        { error: "Rate limit exceeded. Please try again later." },
+        429,
+      );
+    }
+    let body: { pastes?: unknown };
+    try {
+      body = await c.req.json();
+    } catch {
+      return c.json({ error: "Invalid JSON body" }, 400);
+    }
+    const pastes = body?.pastes;
+    if (!Array.isArray(pastes) || pastes.length > MAX_BULK_DELETE) {
+      return c.json({ error: `Send 1-${MAX_BULK_DELETE} pastes` }, 400);
+    }
+    const gone: string[] = [];
+    await Promise.all(
+      pastes.map(async (item) => {
+        const { id, token } = item ?? {};
+        if (typeof id !== "string" || typeof token !== "string") return;
+        // An ID this server never issues cannot exist on it.
+        const result = PASTE_ID_RE.test(id)
+          ? await storeStub(id, c.env).destroy(token)
+          : "missing";
+        if (result !== "denied") gone.push(id);
+      }),
+    );
+    return c.json({ gone });
+  },
+);
 
 // Bound wire bytes separately: JSON escaping can expand each content byte sixfold.
 app.use(

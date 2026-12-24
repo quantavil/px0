@@ -54,7 +54,7 @@
     --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 
     --control: 34px;
-    --page: 76rem;
+    --page: 100%;
   }
 
   :root[data-theme="dim"] {

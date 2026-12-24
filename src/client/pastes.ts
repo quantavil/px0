@@ -84,3 +84,29 @@ export async function revokePaste(id: string): Promise<boolean> {
   forgetPaste(id);
   return true;
 }
+
+/** Deletes many at once; returns the IDs that are gone from the server. */
+export async function revokePastes(ids: string[]): Promise<string[]> {
+  const gone: string[] = [];
+  for (let start = 0; start < ids.length; start += 25) {
+    const pastes = ids
+      .slice(start, start + 25)
+      .map((id) => ({ id, token: getDeleteToken(id) }));
+    try {
+      const res = await fetch("/api/pastes/delete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pastes }),
+      });
+      if (!res.ok) break;
+      const data = (await res.json()) as { gone?: string[] };
+      for (const id of data.gone ?? []) {
+        forgetPaste(id);
+        gone.push(id);
+      }
+    } catch {
+      break;
+    }
+  }
+  return gone;
+}

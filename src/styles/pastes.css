@@ -1,0 +1,116 @@
+@import "./_base.css";
+
+@layer page {
+  .pastes-main {
+    width: 100%;
+    padding: 1.5rem 1.5rem 3rem;
+  }
+
+  .pastes-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    justify-content: space-between;
+    gap: 0.75rem;
+    margin-bottom: 1.25rem;
+
+    & h1 {
+      font-size: 1.5rem;
+    }
+
+    & p {
+      color: var(--text-muted);
+
+      &:empty {
+        display: none;
+      }
+    }
+  }
+
+  .paste-count {
+    color: var(--text-dim);
+    font-weight: 400;
+  }
+
+  .paste-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(21rem, 100%), 1fr));
+    gap: 0.75rem;
+    list-style: none;
+  }
+
+  .paste-card {
+    display: flex;
+    flex-direction: column;
+    gap: 0.55rem;
+    min-width: 0;
+    padding: 1rem;
+    background: var(--surface-1);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-lg);
+
+    &:hover {
+      border-color: var(--line-strong);
+    }
+  }
+
+  .paste-title {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--text);
+    font-size: 1.05rem;
+    font-weight: 650;
+    text-decoration: none;
+
+    &:hover {
+      color: var(--accent);
+    }
+  }
+
+  .paste-badges,
+  .paste-card-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+  }
+
+  .paste-preview {
+    flex: 1;
+    min-height: 4.5em;
+    max-height: 4.5em;
+    overflow: hidden;
+    color: var(--text-muted);
+    font: 0.8rem / 1.5 var(--mono);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  .paste-info {
+    color: var(--text-dim);
+  }
+
+  .paste-card-actions {
+    justify-content: flex-end;
+    padding-top: 0.6rem;
+    border-top: 1px solid var(--line);
+  }
+
+  .paste-empty {
+    padding-block: 15vh;
+    text-align: center;
+    color: var(--text-muted);
+
+    & a {
+      color: var(--accent);
+    }
+  }
+}
+
+@layer adapt {
+  @media (max-width: 640px) {
+    .pastes-main {
+      padding: 1rem 0.75rem 2rem;
+    }
+  }
+}

@@ -1,7 +1,7 @@
 import { join } from "node:path";
 
 const root = join(import.meta.dir, "..");
-const pages = ["landing", "viewer", "not-found"];
+const pages = ["landing", "viewer", "pastes", "not-found"];
 
 const result = await Bun.build({
   entrypoints: pages.map((name) => join(root, `src/styles/${name}.css`)),
