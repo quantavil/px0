@@ -6,8 +6,11 @@ for (const viewport of [{ width: 1650, height: 990 }, { width: 390, height: 844 
     await page.goto('/');
     const editor = page.locator('#content');
     const box = await editor.boundingBox();
+    // The editor runs down to the status bar, which sits on the footer.
+    const status = await page.locator('.statusbar').boundingBox();
     const footer = await page.locator('footer').boundingBox();
-    expect(box!.y + box!.height).toBeGreaterThan(footer!.y - 30);
+    expect(box!.y + box!.height).toBeGreaterThan(status!.y - 4);
+    expect(footer!.y - (status!.y + status!.height)).toBeLessThan(16);
     await editor.fill('line\n'.repeat(100));
     const sizes = await editor.evaluate(el => ({ client: el.clientHeight, scroll: el.scrollHeight, page: document.documentElement.scrollHeight, viewport: innerHeight }));
     expect(sizes.scroll).toBeGreaterThan(sizes.client);
@@ -26,7 +29,7 @@ test('Tab and Shift+Tab leave the editor without modifying content', async ({ pa
   await expect(editor).toHaveValue('note');
   await editor.focus();
   await editor.press('Shift+Tab');
-  await expect(page.locator('#btnSplit')).toBeFocused();
+  await expect(page.locator('#newPasteLink')).toBeFocused();
 });
 
 test('list continuation replaces the selected text', async ({ page }) => {
@@ -93,8 +96,7 @@ test('success expiry describes the submitted setting, preserving later edits', a
   await page.locator('#saveBtn').click();
   await expect(page.locator('#saveBtn')).toBeDisabled();
   await page.locator('#content').fill('new unsaved edit');
-  await page.locator('#ttlTrigger').click();
-  await page.locator('[data-ttl="7d"]').click();
+  await page.locator('#ttlInput').selectOption('7d');
   release();
   await expect(page.locator('.px-modal-badges .badge-ttl')).toContainText('1 Day');
   await expect.poll(() => page.evaluate(() => localStorage.getItem('px0_draft'))).toBe('new unsaved edit');

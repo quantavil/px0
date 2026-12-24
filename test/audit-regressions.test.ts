@@ -1,6 +1,6 @@
 import { beforeEach, expect, test } from "bun:test";
-import app, { rateLimitMap } from "../src/index";
 import { renderMarkdown } from "../src/server-renderer";
+import app, { rateLimitMap } from "./local-app";
 
 beforeEach(() => rateLimitMap.clear());
 async function create(content: string, ttl = "1d") {
@@ -15,8 +15,8 @@ async function create(content: string, ttl = "1d") {
 test("concurrent burn reveals return the content to only one reader", async () => {
   const { id } = await create("one reader secret", "burn");
   const responses = await Promise.all([
-    app.request(`/${id}?confirm=1`),
-    app.request(`/${id}?confirm=1`),
+    app.request(`/${id}`, { method: "POST" }),
+    app.request(`/${id}`, { method: "POST" }),
   ]);
   expect(responses.map((r) => r.status).sort()).toEqual([200, 404]);
 });

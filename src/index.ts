@@ -1,36 +1,19 @@
-import { Hono } from "hono";
+import { type Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { legacyRecord, type PasteRecord } from "./paste-store";
+import { getCookie } from "hono/cookie";
+import { hashToken, type PasteRecord } from "./paste-store";
 
 export { PasteStore } from "./paste-store";
 
-import { html, raw } from "hono/html";
 import landingJs from "../public/landing.js" with { type: "text" };
-import landingCss from "../public/landing.min.css" with { type: "text" };
-import notFoundCss from "../public/not-found.min.css" with { type: "text" };
 import previewJs from "../public/preview.js" with { type: "text" };
+import qrJs from "../public/qr.js" with { type: "text" };
+import themeJs from "../public/theme.js" with { type: "text" };
 import viewerJs from "../public/viewer.js" with { type: "text" };
-import viewerCss from "../public/viewer.min.css" with { type: "text" };
 import { formatTimeLeft } from "./client/shared";
-import {
-  brandIcon,
-  checkIcon,
-  chevronDownIcon,
-  clockSvg,
-  copyIcon,
-  downloadIcon,
-  faviconSvg,
-  flameSvg,
-  globeSvg,
-  imageIcon,
-  lockIcon,
-  plusIcon,
-  rawIcon,
-  saveIcon,
-  splitIcon,
-  trashIcon,
-} from "./icons";
-import { renderMarkdown } from "./server-renderer";
+import { faviconSvg } from "./icons";
+import { renderCode, renderMarkdown } from "./server-renderer";
+import { parseTheme, THEME_COOKIE, type Theme } from "./theme";
 import {
   ENC_PREFIX,
   generateShortId,
@@ -38,139 +21,22 @@ import {
   MAX_PASTE_BYTES,
   TTL_MAP,
 } from "./utils";
+import { burnPage } from "./views/burn";
+import { landingPage } from "./views/landing";
+import { notFoundPage } from "./views/not-found";
+import { viewerPage } from "./views/viewer";
 
-// Obsidian is the only theme; <html> carries it statically (no bootstrap, no CSP hash).
+type AppContext = Context<{ Bindings: Env }>;
 
-type Bindings = {
-  PASTES_KV: KVNamespace;
-  PASTE_RATE_LIMITER?: RateLimit;
-  PASTE_STORE?: DurableObjectNamespace;
-};
-
-export const inMemoryPastes = new Map<
-  string,
-  {
-    payload: string;
-    expiresAt?: number;
-    deleteToken?: string;
-    burn?: boolean;
-    encrypted?: boolean;
-  }
->();
-
-export function setInMemoryPaste(
-  id: string,
-  payload: string,
-  ttlSeconds?: number,
-  deleteToken?: string,
-) {
-  const expiresAt = ttlSeconds ? Date.now() + ttlSeconds * 1000 : undefined;
-  // Dev fallback has no KV sweep; cap it so unread keys can't grow unbounded.
-  if (inMemoryPastes.size > 2000) {
-    const now = Date.now();
-    for (const [key, entry] of inMemoryPastes.entries()) {
-      if (entry.expiresAt && now > entry.expiresAt) inMemoryPastes.delete(key);
-      if (inMemoryPastes.size <= 1500) break;
-    }
-    if (inMemoryPastes.size > 2000) {
-      const oldest = inMemoryPastes.keys().next();
-      if (!oldest.done) inMemoryPastes.delete(oldest.value);
-    }
-  }
-  inMemoryPastes.set(id, { payload, expiresAt, deleteToken });
+function storeStub(id: string, env: Env) {
+  if (!env.PASTE_STORE) throw new Error("Paste storage binding unavailable");
+  return env.PASTE_STORE.get(env.PASTE_STORE.idFromName(id));
 }
 
-export function getAndConsumeInMemoryPaste(id: string): string | null {
-  const entry = inMemoryPastes.get(id);
-  if (!entry) return null;
-  if (entry.expiresAt && Date.now() > entry.expiresAt) {
-    inMemoryPastes.delete(id);
-    return null;
-  }
-  inMemoryPastes.delete(id);
-  return entry.payload;
-}
-
-function storeStub(id: string, env: Bindings) {
-  const store = env.PASTE_STORE;
-  if (!store) throw new Error("Paste storage binding unavailable");
-  return store.get(store.idFromName(id));
-}
-
-async function readPaste(
-  id: string,
-  env?: Bindings,
-): Promise<PasteRecord | null> {
-  if (env?.PASTE_STORE) {
-    const res = await storeStub(id, env).fetch(`https://store/get?id=${id}`);
-    if (res.status === 404) return null;
-    if (!res.ok) throw new Error("Paste storage read failed");
-    return res.json();
-  }
-  if (env?.PASTES_KV) {
-    const res = await env.PASTES_KV.getWithMetadata<{
-      createdAt?: number;
-      ttlSeconds?: number;
-      deleteToken?: string;
-    }>(id, { type: "text" });
-    if (res.value === null) return null;
-    const record = legacyRecord(res.value, res.metadata);
-    return record.expiresAtMs && record.expiresAtMs <= Date.now()
-      ? null
-      : record;
-  }
-  const entry = inMemoryPastes.get(id);
-  if (!entry) return null;
-  if (entry.expiresAt && Date.now() >= entry.expiresAt) {
-    inMemoryPastes.delete(id);
-    return null;
-  }
-  const record =
-    entry.burn === undefined
-      ? legacyRecord(entry.payload)
-      : {
-          value: entry.payload,
-          burn: entry.burn,
-          encrypted: entry.encrypted ?? false,
-        };
-  return {
-    ...record,
-    expiresAtMs: entry.expiresAt,
-    deleteToken: entry.deleteToken,
-  };
-}
-
-async function consumePaste(
-  id: string,
-  env?: Bindings,
-): Promise<PasteRecord | null> {
-  if (env?.PASTE_STORE) {
-    const res = await storeStub(id, env).fetch(
-      `https://store/consume?id=${id}`,
-      { method: "POST" },
-    );
-    if (res.status === 404) return null;
-    if (!res.ok) throw new Error("Paste consumption failed");
-    return res.json();
-  }
-  // Production always uses the atomic object; local storage consumes synchronously.
-  const entry = inMemoryPastes.get(id);
-  if (!entry) return null;
-  const value = getAndConsumeInMemoryPaste(id);
-  if (value === null) return null;
-  const record =
-    entry.burn === undefined
-      ? legacyRecord(value)
-      : {
-          value,
-          burn: entry.burn,
-          encrypted: entry.encrypted ?? false,
-        };
-  return { ...record, deleteToken: entry.deleteToken };
-}
-
-// Single source of truth for paste IDs (was copy-pasted in three handlers).
-export const PASTE_ID_RE = /^[A-Za-z0-9-_]{1,64}$/;
+// Single source of truth for paste IDs: exactly what generateShortId(12) issues.
+export const PASTE_ID_RE = /^[A-Za-z0-9_-]{12}$/;
+// `/:id` with an optional `.ext` that asks for a code view.
+const SLUG_RE = /^([A-Za-z0-9_-]{12})(?:\.([a-z0-9]{1,12}))?$/;
 
 // In-memory limiter (30/min/IP); fallback when the native binding is absent.
 export const rateLimitMap = new Map<
@@ -220,7 +86,7 @@ export function isRateLimited(
 
 // Prefers the native binding when provisioned, else in-memory (see above).
 export async function checkRateLimit(
-  env: Bindings | undefined,
+  env: Env | undefined,
   ip: string,
 ): Promise<boolean> {
   const limiter = env?.PASTE_RATE_LIMITER;
@@ -235,7 +101,7 @@ export async function checkRateLimit(
   return isRateLimited(ip);
 }
 
-const app = new Hono<{ Bindings: Bindings }>();
+const app = new Hono<{ Bindings: Env }>();
 
 // Global Security Middleware
 app.use("*", async (c, next) => {
@@ -248,11 +114,16 @@ app.use("*", async (c, next) => {
   if (c.req.path !== "/") c.header("X-Robots-Tag", "noindex, nofollow");
   c.header(
     "Content-Security-Policy",
-    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none';",
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none';",
   );
+  c.header(
+    "Permissions-Policy",
+    "camera=(), geolocation=(), microphone=(), payment=(), usb=()",
+  );
+  c.header("Cross-Origin-Opener-Policy", "same-origin");
 });
 
-// Graceful 500s on KV/network blips.
+// Graceful 500s on storage or network blips.
 app.onError((err, c) => {
   console.error("px0 unhandled error:", err);
   const accept = c.req.header("accept") || "";
@@ -272,6 +143,8 @@ for (const [path, script] of [
   ["landing", landingJs],
   ["viewer", viewerJs],
   ["preview", previewJs],
+  ["qr", qrJs],
+  ["theme", themeJs],
 ]) {
   let etagPromise: Promise<string> | undefined;
   app.get(`/static/${path}.js`, async (c) => {
@@ -299,116 +172,18 @@ for (const [path, script] of [
   });
 }
 
+// HTML carries the reader's theme, so shared caches must key on the cookie.
+function themeOf(c: AppContext): Theme {
+  c.header("Vary", "Cookie", { append: true });
+  return parseTheme(getCookie(c, THEME_COOKIE));
+}
+
+const notFound = (c: AppContext, headers?: Record<string, string>) =>
+  c.html(notFoundPage(themeOf(c)), 404, headers);
+
 // 1. Landing Page Route
 app.get("/", (c) => {
-  return c.html(
-    html`
-      <!DOCTYPE html>
-      <html lang="en" data-theme="obsidian">
-      <head>
-        <meta charset="UTF-8">
-        <meta name="viewport" content="width=device-width, initial-scale=1.0">
-        <meta name="theme-color" content="#050505">
-        <meta name="description" content="Minimalist markdown pastebin with zero-knowledge encryption and burn-after-read.">
-        <title>px0 - Minimalist Markdown Pastebin</title>
-        <link rel="icon" type="image/svg+xml" href="/favicon.ico">
-        <style>${raw(landingCss)}</style>
-      </head>
-      <body>
-        <form id="pasteForm">
-          <header>
-            <a href="/" class="brand" title="px0">
-              ${raw(brandIcon)}
-            </a>
-
-            <div class="header-right">
-              <a href="/" class="btn-action" title="New Paste" aria-label="New Paste">
-                ${raw(plusIcon)}
-              </a>
-            </div>
-          </header>
-
-          <main class="writing-main" aria-label="Write a paste">
-          <h1 class="sr-only">px0 — minimalist markdown pastebin</h1>
-          <div class="util-strip">
-            <div class="util-left">
-              <span id="charCount" class="stats-label" title="0 lines (0 B / 5MB)">0 lines · 0 B</span>
-              <span id="draftContainer" role="status"></span>
-              <span id="draftStatus" role="status"></span>
-              <span id="uploadStatus" class="upload-status" role="status"></span>
-              <span id="saveError" class="save-error" role="alert"></span>
-            </div>
-            <div class="util-right">
-              <button type="button" id="btnUpload" class="btn-action" title="Upload image" aria-label="Upload image">
-                ${raw(imageIcon)}
-              </button>
-              <input type="file" id="imageInput" accept="image/png,image/jpeg,image/webp,image/gif" multiple class="sr-only" tabindex="-1" aria-hidden="true">
-              <button type="button" id="btnSplit" class="btn-action" title="Toggle preview" aria-label="Toggle preview" aria-controls="previewPane" aria-pressed="false">
-                ${raw(splitIcon)}
-              </button>
-            </div>
-          </div>
-
-          <div id="editorContainer" class="editor-container">
-            <textarea id="content" name="content" autocomplete="off" spellcheck="false" aria-label="Paste content" placeholder="Go ahead, type something…&#10;(you can paste markdown or code here)"></textarea>
-            <div id="previewPane" class="preview-pane" role="region" aria-label="Preview"></div>
-          </div>
-
-          <div id="attachmentsTray" class="attachments-tray" hidden aria-label="Attached images">
-            <div class="attachments-header">
-              <span id="attachmentsSummary" class="attachments-summary"></span>
-            </div>
-            <div id="attachmentsList" class="attachments-list" role="list"></div>
-          </div>
-
-          <details class="privacy-help">
-            <summary>Encryption &amp; local drafts</summary>
-            <p>Encrypted pastes need the complete link to read. Drafts are saved unencrypted on this device.</p>
-            <label><input type="checkbox" id="draftPreference" checked> Save drafts on this device</label>
-          </details>
-
-          </main>
-          <footer class="footer-bar">
-            <div class="footer-left">
-              <div class="mode-seg" role="group" aria-label="Paste mode">
-                <label class="seg-option" title="Store as-is — anyone with the link can read it">
-                  <input type="radio" name="mode" id="modePlaintext" aria-label="Plaintext" checked>
-                  <span class="badge badge-public" id="modePlaintextLabel">${raw(globeSvg)}<span class="seg-full">Plaintext</span><span class="seg-short" aria-hidden="true">Plain</span></span>
-                </label>
-                <label class="seg-option" title="Encrypted: only people with the complete link can read it">
-                  <input type="radio" name="mode" id="e2eeToggle" aria-label="Encrypted">
-                  <span class="badge badge-encrypted" id="toggleLabel">${raw(lockIcon)}<span class="seg-full">Encrypted</span><span class="seg-short" aria-hidden="true">Encrypt</span></span>
-                </label>
-              </div>
-              <div class="ttl-dropdown" id="ttlDropdown">
-                <button type="button" class="ttl-trigger" id="ttlTrigger" title="Paste Expiration Mode" aria-haspopup="listbox" aria-expanded="false">
-                  <span class="ttl-trigger-label" id="ttlValue">1 Day</span>
-                  ${raw(chevronDownIcon)}
-                </button>
-                <ul class="ttl-menu ttl-menu-up" id="ttlMenu" role="listbox" aria-label="Paste Expiration Mode" hidden>
-                  <li class="ttl-option" role="option" data-ttl="burn" aria-selected="false" title="Deletes itself on the first view. If nobody opens it, it expires after 24 hours."><span class="ttl-check">${raw(checkIcon)}</span>Burn once</li>
-                  <li class="ttl-option" role="option" data-ttl="1h" aria-selected="false"><span class="ttl-check">${raw(checkIcon)}</span>1 Hour</li>
-                  <li class="ttl-option" role="option" data-ttl="1d" aria-selected="true"><span class="ttl-check">${raw(checkIcon)}</span>1 Day</li>
-                  <li class="ttl-option" role="option" data-ttl="7d" aria-selected="false"><span class="ttl-check">${raw(checkIcon)}</span>7 Days</li>
-                  <li class="ttl-option" role="option" data-ttl="30d" aria-selected="false"><span class="ttl-check">${raw(checkIcon)}</span>30 Days</li>
-                </ul>
-              </div>
-              <input type="hidden" id="ttlInput" value="1d">
-            </div>
-
-            <div class="footer-right">
-              <button type="submit" id="saveBtn" class="btn-save" title="Save Paste (Ctrl+S)">
-                ${raw(saveIcon)}
-                <span>Save</span>
-              </button>
-            </div>
-          </footer>
-        </form>
-        <script src="/static/landing.js" defer></script>
-      </body>
-      </html>
-    `,
-  );
+  return c.html(landingPage(themeOf(c)));
 });
 
 // Bound wire bytes separately: JSON escaping can expand each content byte sixfold.
@@ -449,6 +224,17 @@ app.post("/api/paste", async (c) => {
     }
     ({ content, ttl } = body || {});
     encrypted = body?.encrypted === true;
+  } else if (rawContentType === "multipart/form-data") {
+    // `curl -F file=@notes.md`: store the file, not the multipart envelope.
+    let form: FormData;
+    try {
+      form = await c.req.formData();
+    } catch {
+      return c.json({ error: "Invalid form body" }, 400);
+    }
+    const entry: unknown = form.get("file") ?? form.get("content");
+    content = entry instanceof Blob ? await entry.text() : entry;
+    ttl = form.get("ttl") ?? c.req.query("ttl");
   } else {
     content = await c.req.text();
     ttl = c.req.query("ttl");
@@ -457,8 +243,10 @@ app.post("/api/paste", async (c) => {
   if (typeof content !== "string" || content.trim().length === 0) {
     return c.json({ error: "Content required" }, 400);
   }
+  // Lone surrogates can't be stored faithfully.
+  const value = content.toWellFormed();
 
-  if (new TextEncoder().encode(content).byteLength > MAX_PASTE_BYTES) {
+  if (new TextEncoder().encode(value).byteLength > MAX_PASTE_BYTES) {
     return c.json({ error: "Paste size exceeds 5MB limit" }, 413);
   }
 
@@ -466,52 +254,36 @@ app.post("/api/paste", async (c) => {
   if (selectedTtl !== "burn" && !Object.hasOwn(TTL_MAP, selectedTtl)) {
     return c.json({ error: "Invalid TTL option" }, 400);
   }
-  if (encrypted && !content.startsWith(ENC_PREFIX)) {
+  if (encrypted && !value.startsWith(ENC_PREFIX)) {
     return c.json({ error: "Invalid encrypted payload" }, 400);
   }
   const burn = selectedTtl === "burn";
   const ttlSeconds = burn ? 86400 : getTtlSeconds(selectedTtl);
   const deleteToken = generateShortId(16);
-  const record: PasteRecord = {
-    value: content,
+  const expiresAtMs = Date.now() + ttlSeconds * 1000;
+  const paste = {
+    value,
     burn,
     encrypted,
-    deleteToken,
-    expiresAtMs: Date.now() + ttlSeconds * 1000,
+    deleteTokenHash: await hashToken(deleteToken),
+    expiresAtMs,
   };
   let id = "";
-  for (let attempt = 0; attempt < 4; attempt++) {
+  for (let attempt = 0; attempt < 4 && !id; attempt++) {
     const candidate = generateShortId(12);
-    if (c.env?.PASTE_STORE) {
-      const response = await storeStub(candidate, c.env).fetch(
-        `https://store/create?id=${candidate}`,
-        {
-          method: "POST",
-          body: JSON.stringify(record),
-        },
-      );
-      if (response.status === 409) continue;
-      if (!response.ok) throw new Error("Paste storage write failed");
-    } else {
-      if (c.env?.PASTES_KV)
-        throw new Error("Durable Object storage is not configured");
-      if (inMemoryPastes.has(candidate)) continue;
-      setInMemoryPaste(candidate, content, ttlSeconds, deleteToken);
-      const entry = inMemoryPastes.get(candidate);
-      if (entry) Object.assign(entry, { burn, encrypted });
-    }
-    id = candidate;
-    break;
+    if (await storeStub(candidate, c.env).create(paste)) id = candidate;
   }
   if (!id) return c.json({ error: "ID collision, please retry" }, 503);
 
+  const expiresAt = new Date(expiresAtMs).toISOString();
   // Raw-body callers get a pipeable URL; the header states the plaintext
-  // posture (all crypto lives in landing.ts, curl has none).
+  // posture (all crypto lives in the browser client, curl has none).
   return isJson
-    ? c.json({ id, deleteToken })
+    ? c.json({ id, deleteToken, expiresAt })
     : c.text(`${new URL(c.req.url).origin}/${id}\n`, 200, {
         "X-Px0-Storage": "plaintext",
         "X-Px0-Delete-Token": deleteToken,
+        "X-Px0-Expires-At": expiresAt,
       });
 });
 
@@ -534,274 +306,158 @@ app.delete("/api/paste/:id", async (c) => {
   const providedToken =
     c.req.header("x-delete-token") || c.req.query("token") || "";
 
-  if (c.env?.PASTE_STORE) {
-    const result = await storeStub(id, c.env).fetch(
-      `https://store/delete?id=${id}`,
-      { method: "POST", headers: { "X-Delete-Token": providedToken } },
-    );
-    if (result.status === 404) return c.json({ error: "Paste not found" }, 404);
-    if (result.status === 401)
-      return c.json({ error: "Unauthorized: Invalid delete token" }, 401);
-    if (!result.ok) throw new Error("Paste deletion failed");
-    return c.json({ ok: true });
-  }
-  const record = await readPaste(id, c.env);
-  if (!record) {
-    return c.json({ error: "Paste not found" }, 404);
-  }
-
-  // Fail closed: token-less records can never be deleted by token.
-  if (!record.deleteToken || record.deleteToken !== providedToken) {
+  const result = await storeStub(id, c.env).destroy(providedToken);
+  if (result === "missing") return c.json({ error: "Paste not found" }, 404);
+  if (result === "denied")
     return c.json({ error: "Unauthorized: Invalid delete token" }, 401);
-  }
-
-  if (c.env?.PASTES_KV) {
-    await c.env.PASTES_KV.delete(id);
-  } else {
-    inMemoryPastes.delete(id);
-  }
   return c.json({ ok: true });
 });
 
-// 4. Render View Route
-app.get("/:id", async (c) => {
-  const id = c.req.param("id");
-  if (!PASTE_ID_RE.test(id)) {
-    return c.text("Paste Expired or Not Found", 404);
-  }
-  const record = await readPaste(id, c.env);
-  let rawContent: string | null = record?.value ?? null;
-  let expiresAtMs = record?.expiresAtMs;
+const NO_STORE = { "Cache-Control": "no-store" };
+const GONE_TEXT = "Paste Expired or Not Found";
 
-  if (!rawContent) {
-    return c.html(
-      html`
-        <!DOCTYPE html>
-        <html lang="en" data-theme="obsidian">
-        <head>
-          <meta charset="UTF-8">
-          <meta name="viewport" content="width=device-width, initial-scale=1.0">
-          <meta name="theme-color" content="#050505">
-          <title>404 - Paste Unavailable | px0</title>
-          <link rel="icon" type="image/svg+xml" href="/favicon.ico">
-          <style>${raw(notFoundCss)}</style>
-        </head>
-        <body>
-          <header>
-            <a href="/" class="brand" title="px0 homepage">${raw(brandIcon)}</a>
-            <div class="nav-links">
-              <a href="/" class="btn-action" title="New Paste" aria-label="New Paste">${raw(plusIcon)}</a>
-            </div>
-          </header>
-          <main class="not-found-wrapper">
-            <div class="status-code">404</div>
-            <h1 class="not-found-title">Paste Unavailable</h1>
-            <p class="not-found-subtitle">This paste has expired, self-destructed after reading, or never existed.</p>
-          </main>
-        </body>
-        </html>
-      `,
-      404,
-    );
-  }
+// Speculative loads must never consume a burn paste.
+function isSpeculative(c: AppContext): boolean {
+  const purpose =
+    `${c.req.header("purpose")} ${c.req.header("sec-purpose")}`.toLowerCase();
+  return purpose.includes("prefetch") || purpose.includes("prerender");
+}
 
-  // Burn-after-read: never burn on prefetch (values can combine, so substring-match).
-  const isBurnAfterRead = record?.burn ?? false;
-  const isConfirmed = c.req.query("confirm") === "1";
-  const purpose = c.req.header("purpose") || "";
-  const secPurpose = c.req.header("sec-purpose") || "";
-  const isPrefetch =
-    purpose.toLowerCase().includes("prefetch") ||
-    secPurpose.toLowerCase().includes("prefetch") ||
-    secPurpose.toLowerCase().includes("prerender");
+// Another site's link, image or form must not destroy a paste. Clients that
+// send no Sec-Fetch-Site (curl, old browsers) are allowed. Origin is useless
+// here: it is "null" under `Referrer-Policy: no-referrer`.
+function isFromAnotherSite(c: AppContext): boolean {
+  const site = c.req.header("sec-fetch-site");
+  return site === "cross-site" || site === "same-site";
+}
 
-  if (isBurnAfterRead && (!isConfirmed || isPrefetch)) {
-    return c.html(
-      html`
-        <!DOCTYPE html>
-        <html lang="en" data-theme="obsidian">
-        <head>
-          <meta charset="UTF-8">
-          <meta name="viewport" content="width=device-width, initial-scale=1.0">
-          <meta name="theme-color" content="#050505">
-          <title>Burn-After-Read Paste | px0</title>
-          <link rel="icon" type="image/svg+xml" href="/favicon.ico">
-          <style>${raw(notFoundCss)}</style>
-        </head>
-        <body>
-          <header>
-            <a href="/" class="brand" title="px0 homepage">${raw(brandIcon)}</a>
-            <div class="nav-links">
-              <a href="/" class="btn-action" title="New Paste" aria-label="New Paste">${raw(plusIcon)}</a>
-            </div>
-          </header>
-          <main class="not-found-wrapper">
-            <div class="status-code" style="color: var(--red); font-size: 3rem; margin-bottom: 1rem;">${raw(flameSvg)}</div>
-            <h1 class="not-found-title">Burn-After-Read Paste</h1>
-            <p class="not-found-subtitle">This paste will self-destruct permanently after being viewed once.</p>
-            <a href="/${id}?confirm=1" id="revealBtn" class="btn-save" style="margin-top: 1.5rem; text-decoration: none; display: inline-flex;">
-              ${raw(flameSvg)}
-              <span>Reveal & Self-Destruct</span>
-            </a>
-          </main>
-          <script src="/static/viewer.js" defer></script>
-        </body>
-        </html>
-      `,
-      200,
-      { "Cache-Control": "no-store" },
-    );
-  }
+// Browsers always list text/html. Command-line tools get the text itself.
+function wantsPlainText(c: AppContext): boolean {
+  const accept = c.req.header("accept")?.toLowerCase() ?? "";
+  if (accept.includes("text/html")) return false;
+  if (accept.includes("text/plain")) return true;
+  return /^(?:curl|wget|httpie|xh)\//i.test(c.req.header("user-agent") ?? "");
+}
 
-  if (isBurnAfterRead) {
-    const consumed = await consumePaste(id, c.env);
-    if (!consumed)
-      return c.text("Paste Expired or Not Found", 404, {
-        "Cache-Control": "no-store",
-      });
-    rawContent = consumed.value;
-    expiresAtMs = undefined;
-  }
+function burnWarning(c: AppContext, id: string) {
+  return c.text(
+    `This is a Burn-After-Read paste. Accessing it will permanently destroy it.\nTo view and self-destruct, open ${new URL(c.req.url).origin}/raw/${id}?confirm=1\n`,
+    200,
+    NO_STORE,
+  );
+}
 
-  const ttlLabel =
-    expiresAtMs !== undefined ? formatTimeLeft(expiresAtMs - Date.now()) : "";
+function plainText(c: AppContext, value: string) {
+  return c.text(value, 200, {
+    "Content-Type": "text/plain; charset=utf-8",
+    "X-Content-Type-Options": "nosniff",
+    ...NO_STORE,
+  });
+}
 
-  // Legacy password pastes are retired, not rendered.
-  if (record?.retired) {
-    return c.text(
-      "Paste Unavailable — password pastes are no longer supported",
-      410,
-    );
-  }
-  const isEncrypted = record?.encrypted ?? false;
+function renderViewer(
+  id: string,
+  ext: string,
+  record: PasteRecord,
+  expiresAtMs: number | undefined,
+  theme: Theme,
+) {
   let renderedHtml = "";
-
-  if (!isEncrypted) {
+  if (!record.encrypted) {
     // Same renderer as live preview / decrypted pastes: identical HTML everywhere.
-    renderedHtml = renderMarkdown(rawContent);
+    renderedHtml =
+      ext && ext !== "md"
+        ? renderCode(record.value, ext)
+        : renderMarkdown(record.value);
   }
-
-  const safeJsonData = JSON.stringify(rawContent)
+  const safeJsonData = JSON.stringify(record.value)
     .replace(/</g, "\\u003c")
     .replace(/>/g, "\\u003e")
     .replace(/\//g, "\\u002f");
 
+  return viewerPage({
+    theme,
+    id,
+    ext,
+    isEncrypted: record.encrypted,
+    isBurnAfterRead: record.burn,
+    expiresAtMs,
+    ttlLabel:
+      expiresAtMs !== undefined ? formatTimeLeft(expiresAtMs - Date.now()) : "",
+    renderedHtml,
+    safeJsonData,
+  });
+}
+
+// 4. Render View Route. GET never consumes a burn paste.
+app.get("/:slug", async (c) => {
+  const [, id, ext = ""] = SLUG_RE.exec(c.req.param("slug")) ?? [];
+  if (!id) return notFound(c);
+  const record = await storeStub(id, c.env).read();
+  c.header("Vary", "Accept, User-Agent");
+  if (!record) {
+    return wantsPlainText(c) ? c.text(GONE_TEXT, 404) : notFound(c);
+  }
+  if (wantsPlainText(c)) {
+    return record.burn ? burnWarning(c, id) : plainText(c, record.value);
+  }
+  // Private + unlisted: never let an edge cache re-serve.
+  if (record.burn) {
+    return c.html(
+      burnPage({ theme: themeOf(c), id, ext, isEncrypted: record.encrypted }),
+      200,
+      NO_STORE,
+    );
+  }
   return c.html(
-    html`
-      <!DOCTYPE html>
-      <html lang="en" data-theme="obsidian">
-      <head>
-        <meta charset="UTF-8">
-        <meta name="viewport" content="width=device-width, initial-scale=1.0">
-        <meta name="theme-color" content="#050505">
-        <meta name="description" content="Minimalist markdown pastebin with zero-knowledge encryption and burn-after-read.">
-        <title>Paste ${id} - px0</title>
-        <link rel="icon" type="image/svg+xml" href="/favicon.ico">
-        <style>${raw(viewerCss)}</style>
-      </head>
-      <body>
-        <header>
-          <div class="left-group">
-            <a href="/" class="brand" title="px0">
-              ${raw(brandIcon)}
-            </a>
-            ${expiresAtMs !== undefined ? html`<span class="badge badge-ttl" id="expiryBadge" title="Time remaining until this paste expires">${raw(clockSvg)} ${ttlLabel}</span>` : ""}
-            ${isBurnAfterRead ? html`<span class="badge badge-burn-once" title="This paste self-destructed on view!">${raw(flameSvg)} Burned</span>` : ""}
-          </div>
-
-          <div class="nav-links">
-            <a href="/" class="btn-action" title="New Paste" aria-label="New Paste">${raw(plusIcon)}</a>
-            <div id="pasteActions" class="paste-actions" style="display: ${isEncrypted ? "none" : "flex"}; gap: 0.45rem; align-items: center;">
-              <button type="button" class="btn-action" id="copyContentBtn" title="Copy Content" aria-label="Copy Content">${raw(copyIcon)}</button>
-              <button type="button" class="btn-action" id="downloadBtn" title="Download as .md" aria-label="Download as Markdown">${raw(downloadIcon)}</button>
-              ${
-                // /raw serves stored bytes (ciphertext for E2EE); Download covers that case instead.
-                isBurnAfterRead || isEncrypted
-                  ? ""
-                  : html`<a href="/raw/${id}" target="_blank" rel="noopener" class="btn-action" id="rawBtn" title="View Raw" aria-label="View Raw">${raw(rawIcon)}</a>`
-              }
-            </div>
-          </div>
-        </header>
-
-        <main class="viewer-container" aria-label="Paste">
-          <h1 class="sr-only">Paste ${id}</h1>
-          <div class="viewer-body">
-            <div id="output" class="markdown-body">
-              ${isEncrypted ? html`<p class="viewer-msg">Decrypting end-to-end encrypted payload in browser...</p>` : raw(renderedHtml)}
-            </div>
-          </div>
-        </main>
-
-        <footer class="footer-bar">
-          <div class="footer-left">
-            ${isEncrypted ? html`<span class="badge badge-encrypted" title="Zero-Knowledge Encrypted">${raw(lockIcon)} Encrypted</span>` : html`<span class="badge badge-public" title="Stored unencrypted">${raw(globeSvg)} Plaintext</span>`}
-          </div>
-          <div class="footer-right">
-            ${
-              // Nothing left to delete once it has burned.
-              isBurnAfterRead
-                ? ""
-                : html`<button type="button" id="deleteBtn" class="btn-delete" style="display: none;" title="Delete this paste instantly">
-              ${raw(trashIcon)}
-              <span id="deleteLabel">Delete</span>
-            </button>`
-            }
-          </div>
-        </footer>
-
-        <script id="px0-data" type="application/json" data-encrypted="${isEncrypted ? "true" : "false"}" data-expires-at="${expiresAtMs ?? ""}">${raw(safeJsonData)}</script>
-        <script src="/static/viewer.js" defer></script>
-      </body>
-      </html>
-    `,
+    renderViewer(id, ext, record, record.expiresAtMs, themeOf(c)),
     200,
-    // Private + unlisted: never let an edge cache re-serve (load-bearing for burn pastes).
-    { "Cache-Control": "no-store" },
+    NO_STORE,
   );
 });
 
-// 4. View Raw Route
+// 5. Burn reveal: the only HTML path that destroys a paste.
+app.post("/:slug", async (c) => {
+  const [, id, ext = ""] = SLUG_RE.exec(c.req.param("slug")) ?? [];
+  if (!id) return notFound(c);
+  if (isFromAnotherSite(c)) {
+    return c.text("Open the paste link directly to reveal it.", 403, NO_STORE);
+  }
+  const record = await storeStub(id, c.env).read();
+  if (!record) return notFound(c, NO_STORE);
+  if (!record.burn) return c.redirect(`/${c.req.param("slug")}`, 303);
+
+  // Render first: if that fails or runs out of CPU, the paste survives.
+  const page = renderViewer(id, ext, record, undefined, themeOf(c));
+  if (!(await storeStub(id, c.env).consume())) {
+    return notFound(c, NO_STORE);
+  }
+  return c.html(page, 200, NO_STORE);
+});
+
+// 6. View Raw Route
 app.get("/raw/:id", async (c) => {
   const id = c.req.param("id");
-  if (!PASTE_ID_RE.test(id)) {
-    return c.text("Paste Expired or Not Found", 404);
-  }
-  const record = await readPaste(id, c.env);
-  let rawContent: string | null = record?.value ?? null;
+  if (!PASTE_ID_RE.test(id)) return c.text(GONE_TEXT, 404);
+  const record = await storeStub(id, c.env).read();
+  if (!record) return c.text(GONE_TEXT, 404);
 
-  if (!rawContent) {
-    return c.text("Paste Expired or Not Found", 404);
-  }
+  if (!record.burn) return plainText(c, record.value);
 
-  if (record?.burn) {
-    const isConfirmed = c.req.query("confirm") === "1";
-    const purpose = (c.req.header("purpose") || "").toLowerCase();
-    const secPurpose = (c.req.header("sec-purpose") || "").toLowerCase();
-    const isPrefetch =
-      purpose.includes("prefetch") ||
-      secPurpose.includes("prefetch") ||
-      secPurpose.includes("prerender");
-    if (!isConfirmed || isPrefetch) {
-      return c.text(
-        "This is a Burn-After-Read paste. Accessing it will permanently destroy it.\nTo view and self-destruct, append ?confirm=1 to this URL.\n",
-        200,
-        { "Cache-Control": "no-store" },
-      );
-    }
-    const consumed = await consumePaste(id, c.env);
-    if (!consumed)
-      return c.text("Paste Expired or Not Found", 404, {
-        "Cache-Control": "no-store",
-      });
-    rawContent = consumed.value;
+  // HEAD is dispatched through this GET handler but must not destroy anything.
+  if (
+    c.req.query("confirm") !== "1" ||
+    c.req.method === "HEAD" ||
+    isSpeculative(c)
+  ) {
+    return burnWarning(c, id);
   }
-
-  return c.text(rawContent, 200, {
-    "Content-Type": "text/plain; charset=utf-8",
-    "X-Content-Type-Options": "nosniff",
-    "Cache-Control": "no-store",
-  });
+  if (isFromAnotherSite(c)) {
+    return c.text("Open the paste link directly to reveal it.", 403, NO_STORE);
+  }
+  const consumed = await storeStub(id, c.env).consume();
+  if (!consumed) return c.text(GONE_TEXT, 404, NO_STORE);
+  return plainText(c, consumed.value);
 });
 
 export default app;

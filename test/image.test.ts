@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import app from "../src/index";
 import { renderMarkdown } from "../src/server-renderer";
-import { LANDING_CSS } from "../src/styles";
+import LANDING_CSS from "../src/styles/landing.css" with { type: "text" };
+import app from "./local-app";
 
 describe("Strict Image CSP & UI Privacy Sanitation", () => {
   test("CSP header restricts img-src strictly to 'self' data: without third-party domains", async () => {
@@ -42,7 +42,7 @@ describe("Strict Image CSP & UI Privacy Sanitation", () => {
     expect(html).not.toContain("Catbox");
     expect(html).toContain('id="btnUpload"');
     expect(html).toContain('id="imageInput"');
-    expect(html).toContain("<summary>Encryption &amp; local drafts</summary>");
+    expect(html).toContain('id="draftPreference"');
   });
 
   test("landing CSS has removed upload-control-group, btn-upload-info, and image-popover", () => {

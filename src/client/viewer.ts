@@ -1,12 +1,20 @@
 import { clockSvg, copyIcon, lockIcon } from "../icons";
-import { ENC_PREFIX, MAX_RENDER_CHARS } from "../utils";
+import { MAX_RENDER_CHARS } from "../utils";
+import { decryptText } from "./crypto";
 import {
-  base64UrlToBytes,
+  forgetPaste,
+  getDeleteToken,
+  parsePastePath,
+  revokePaste,
+} from "./pastes";
+import { loadPreviewModule } from "./preview-module";
+import {
   copyToClipboard,
   flashCopied,
   formatTimeLeft,
   stripRasterDataUrls,
 } from "./shared";
+import { armConfirm, bindQrToggle } from "./ui";
 
 declare global {
   interface Window {
@@ -19,234 +27,245 @@ declare global {
   }
 }
 
+const byId = <T = HTMLElement>(id: string) =>
+  document.getElementById(id) as unknown as T | null;
+
+const path = () => parsePastePath(window.location.pathname);
+
 function initPx0Data() {
   if (window.__PX0_DATA__) return;
-  const el = document.getElementById("px0-data");
-  if (el) {
-    const expiresAtAttr = el.getAttribute("data-expires-at");
-    let rawContent = "";
-    try {
-      rawContent = JSON.parse(el.textContent?.trim() ?? '""');
-    } catch {
-      rawContent = el.textContent?.trim() ?? "";
-    }
-    window.__PX0_DATA__ = {
-      rawContent,
-      isEncrypted: el.getAttribute("data-encrypted") === "true",
-      expiresAtMs:
-        expiresAtAttr && expiresAtAttr.trim() !== ""
-          ? Number(expiresAtAttr)
-          : undefined,
-    };
+  const el = byId("px0-data");
+  if (!el) return;
+  const expiresAt = el.getAttribute("data-expires-at")?.trim();
+  let rawContent = "";
+  try {
+    rawContent = JSON.parse(el.textContent?.trim() ?? '""');
+  } catch {
+    rawContent = el.textContent?.trim() ?? "";
   }
+  window.__PX0_DATA__ = {
+    rawContent,
+    isEncrypted: el.getAttribute("data-encrypted") === "true",
+    expiresAtMs: expiresAt ? Number(expiresAt) : undefined,
+  };
+}
+
+let toastTimer: ReturnType<typeof setTimeout> | undefined;
+function toast(message: string) {
+  const node = byId("toast");
+  if (!node) return;
+  clearTimeout(toastTimer);
+  node.textContent = message;
+  toastTimer = setTimeout(() => {
+    node.textContent = "";
+  }, 3500);
 }
 
 function startExpiryCountdown() {
   const expiresAtMs = window.__PX0_DATA__?.expiresAtMs;
-  const badge = document.getElementById("expiryBadge");
-  // Guarded because initPageViewer re-runs on hashchange, which otherwise
-  // started a second interval against the same badge each time.
+  const badge = byId("expiryBadge");
+  // initPageViewer re-runs on hashchange; never start a second interval.
   if (expiresAtMs === undefined || !badge || badge.dataset.ticking) return;
   badge.dataset.ticking = "1";
 
   const update = () => {
     const remaining = expiresAtMs - Date.now();
-    // formatTimeLeft can return "<1m left" — setting it via innerHTML would
-    // parse the "<" as markup. Set text first, then prepend the static icon.
+    // formatTimeLeft can return "<1m left": set it as text, then add the icon.
     badge.textContent = formatTimeLeft(remaining);
     badge.insertAdjacentHTML("afterbegin", `${clockSvg} `);
     if (remaining > 0) return;
-    // Expired: keep the text on screen, flip the badge to say the link is dead.
     badge.className = "badge badge-expired";
     badge.title = "This paste has expired — reloading will no longer find it";
     clearInterval(interval);
   };
-
-  // formatTimeLeft only resolves to minutes, so a 1s tick repainted the badge
-  // 59 times for no visible change.
+  // Minute resolution, so there is no point ticking every second.
   const interval = setInterval(update, 15000);
   update();
 }
 
-function getStoredDeleteToken(id: string): string | null {
-  try {
-    return localStorage.getItem(`px0_del_${id}`);
-  } catch {
-    return null;
-  }
-}
-
-function revealPasteActions() {
-  const pasteActions = document.getElementById("pasteActions");
-  if (pasteActions) {
-    pasteActions.style.display = "flex";
-  }
-  // Reveal the delete button only if this browser is the creator holding the deleteToken.
-  const deleteBtn = document.getElementById("deleteBtn");
-  const id = window.location.pathname.slice(1);
-  if (deleteBtn && getStoredDeleteToken(id)) {
-    deleteBtn.style.display = "flex";
-  }
-}
-
-// The readable text of this paste: whatever was decrypted in-browser, or the
-// stored value when it was never encrypted. Never the ciphertext.
+// The readable text: decrypted in the browser, or stored as-is. Never ciphertext.
 function pasteText(): string {
-  if (window.__PX0_DECRYPTED_TEXT__) return window.__PX0_DECRYPTED_TEXT__;
-  const rawVal = window.__PX0_DATA__?.rawContent || "";
-  return window.__PX0_DATA__?.isEncrypted ? "" : rawVal;
+  if (window.__PX0_DECRYPTED_TEXT__ !== undefined)
+    return window.__PX0_DECRYPTED_TEXT__;
+  const data = window.__PX0_DATA__;
+  return data?.isEncrypted ? "" : (data?.rawContent ?? "");
 }
 
-async function copyContent() {
-  const ok = await copyToClipboard(pasteText());
-  if (ok) flashCopied(document.getElementById("copyContentBtn"));
+async function copy(text: string, button: Element, done: string) {
+  if (await copyToClipboard(text)) {
+    flashCopied(button);
+    toast(done);
+  } else {
+    toast("Copy failed. Select the text and copy it manually.");
+  }
 }
 
-// Download, not /raw: this works for decrypted E2EE pastes, which
-// /raw structurally cannot — it only ever sees the ciphertext.
-function downloadContent() {
+// Unlike /raw, this also works for decrypted pastes.
+function download() {
   const text = pasteText();
   if (!text) return;
+  const { id, ext } = path();
   const url = URL.createObjectURL(
-    new Blob([text], { type: "text/markdown;charset=utf-8" }),
+    new Blob([text], { type: "text/plain;charset=utf-8" }),
   );
   const a = document.createElement("a");
   a.href = url;
-  a.download = `${window.location.pathname.slice(1) || "paste"}.md`;
-  // Firefox requires the anchor to be in the DOM; revoking synchronously can
-  // race the download start, so defer it.
+  a.download = `${id || "paste"}.${ext || "md"}`;
+  // Firefox needs the anchor in the DOM, and revoking at once can race.
   document.body.appendChild(a);
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
-  flashCopied(document.getElementById("downloadBtn"));
+  const button = byId("downloadBtn");
+  if (button) flashCopied(button);
 }
 
-function attachCodeBlockCopyButtons() {
-  const outputEl = document.getElementById("output");
-  if (!outputEl) return;
-  outputEl.querySelectorAll("pre").forEach((pre) => {
-    if (pre.querySelector(".code-copy-btn")) return;
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "code-copy-btn";
-    btn.title = "Copy code";
-    btn.setAttribute("aria-label", "Copy code");
-    btn.innerHTML = copyIcon;
-    btn.addEventListener("click", async () => {
-      const ok = await copyToClipboard(
-        pre.querySelector("code")?.textContent || "",
-      );
-      if (ok) {
-        flashCopied(btn);
-      }
-    });
-    pre.appendChild(btn);
-  });
-}
-
-function bindDeleteButton() {
-  const btn = document.getElementById("deleteBtn") as HTMLButtonElement | null;
-  const label = document.getElementById(
-    "deleteLabel",
-  ) as HTMLSpanElement | null;
-  if (!btn || btn.dataset.bound) return;
-  btn.dataset.bound = "1";
-  const id = window.location.pathname.slice(1);
-  const deleteToken = getStoredDeleteToken(id);
-
-  if (!deleteToken) {
-    btn.style.display = "none";
+function duplicate() {
+  try {
+    sessionStorage.setItem(
+      "px0_duplicate",
+      JSON.stringify({ text: pasteText(), ext: path().ext }),
+    );
+  } catch {
+    toast("Too large to duplicate. Use Copy instead.");
     return;
   }
+  window.location.href = "/";
+}
 
-  const reset = () => {
-    delete btn.dataset.armed;
-    btn.classList.remove("armed");
-    if (label) label.textContent = "Delete";
-    btn.title = "Delete this paste instantly";
-  };
-
-  btn.addEventListener("click", async () => {
-    if (btn.dataset.armed === "1") {
-      try {
-        const res = await fetch(`/api/paste/${encodeURIComponent(id)}`, {
-          method: "DELETE",
-          headers: { "X-Delete-Token": deleteToken },
-        });
-        if (res.ok) {
-          try {
-            localStorage.removeItem(`px0_del_${id}`);
-          } catch {}
-          window.location.href = "/";
-          return;
-        }
-        if (label) label.textContent = "Failed";
-        setTimeout(reset, 2000);
-        return;
-      } catch {
-        if (label) label.textContent = "Error";
-        setTimeout(reset, 2000);
-        return;
-      }
-    }
-    btn.dataset.armed = "1";
-    btn.classList.add("armed");
-    if (label) label.textContent = "Confirm?";
-    btn.title = "Click again to permanently delete";
-    setTimeout(reset, 2500);
+function attachCodeBlockCopyButtons(output: HTMLElement) {
+  output.querySelectorAll("pre").forEach((pre) => {
+    if (pre.querySelector(".code-copy-btn")) return;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "code-copy-btn";
+    button.title = "Copy code";
+    button.setAttribute("aria-label", "Copy code");
+    button.innerHTML = copyIcon;
+    button.addEventListener("click", () =>
+      copy(pre.querySelector("code")?.textContent ?? "", button, "Code copied"),
+    );
+    pre.appendChild(button);
   });
 }
 
-function preserveHashOnBurnReveal() {
-  const revealBtn = document.getElementById(
-    "revealBtn",
-  ) as HTMLAnchorElement | null;
-  if (!revealBtn) return;
-
-  const updateHref = () => {
-    if (window.location.hash) {
-      const baseHref =
-        revealBtn.getAttribute("data-base-href") ||
-        revealBtn.getAttribute("href") ||
-        "";
-      const cleanBase = baseHref.split("#")[0];
-      revealBtn.setAttribute("data-base-href", cleanBase);
-      revealBtn.href = `${cleanBase}${window.location.hash}`;
-    }
+/** Controls that depend on what was rendered into the page. */
+function decorate(output: HTMLElement) {
+  attachCodeBlockCopyButtons(output);
+  const code = output.querySelector(".code-view");
+  const wrap = byId("wrapBtn");
+  if (!code || !wrap) return;
+  wrap.hidden = false;
+  wrap.onclick = () => {
+    const wrapped = code.classList.toggle("wrap");
+    wrap.setAttribute("aria-pressed", String(wrapped));
   };
+}
 
-  updateHref();
-  if (!revealBtn.dataset.bound) {
-    revealBtn.dataset.bound = "1";
-    revealBtn.addEventListener("click", updateHref);
+function showActions() {
+  const actions = byId("pasteActions");
+  if (actions) actions.hidden = false;
+}
+
+function bindDelete() {
+  const button = byId<HTMLButtonElement>("deleteBtn");
+  const label = byId("deleteLabel");
+  if (!button || !label || button.dataset.bound) return;
+  button.dataset.bound = "1";
+  const { id } = path();
+  // Only the browser that created the paste holds its delete token.
+  if (!getDeleteToken(id)) return;
+  button.style.display = "inline-flex";
+  armConfirm(button, label, async () => {
+    const ok = await revokePaste(id);
+    if (ok) {
+      forgetPaste(id);
+      window.location.href = "/";
+    }
+    return ok;
+  });
+}
+
+function bindSharing() {
+  const link = byId("copyLinkBtn");
+  if (!link || link.dataset.bound) return;
+  link.dataset.bound = "1";
+  link.addEventListener("click", () =>
+    copy(window.location.href, link, "Link copied"),
+  );
+
+  const share = byId("shareBtn");
+  if (share && typeof navigator.share === "function") {
+    share.hidden = false;
+    share.addEventListener("click", () => {
+      // Rejects when the user closes the share sheet.
+      navigator.share({ url: window.location.href }).catch(() => {});
+    });
+  }
+  const qrButton = byId("qrBtn");
+  const qrPanel = byId("qrPanel");
+  if (qrButton && qrPanel) {
+    bindQrToggle(qrButton, qrPanel, () => window.location.href);
   }
 }
 
-function showUnlockCard(outputEl: HTMLElement, failed = false) {
-  outputEl.innerHTML = `
+function bindActions() {
+  const copyButton = byId("copyContentBtn");
+  if (copyButton && !copyButton.dataset.bound) {
+    copyButton.dataset.bound = "1";
+    copyButton.addEventListener("click", () =>
+      copy(pasteText(), copyButton, "Content copied"),
+    );
+    byId("downloadBtn")?.addEventListener("click", download);
+    byId("duplicateBtn")?.addEventListener("click", duplicate);
+  }
+}
+
+/** Burn pastes: keep the #key on the reveal POST, and never burn blind. */
+function prepareReveal() {
+  const form = byId<HTMLFormElement>("revealForm");
+  if (!form) return;
+  const hash = window.location.hash;
+  const base = form.getAttribute("action")?.split("#")[0] ?? "";
+  form.setAttribute("action", `${base}${hash}`);
+
+  const blocked = form.getAttribute("data-encrypted") === "true" && !hash;
+  const button = byId<HTMLButtonElement>("revealBtn");
+  const note = byId("revealNote");
+  if (button) button.disabled = blocked;
+  if (note) {
+    note.textContent = blocked
+      ? "This link is missing its decryption key (the part after #). Revealing now would destroy the paste unread — ask the sender for the complete link."
+      : "";
+  }
+}
+
+function showUnlockCard(output: HTMLElement, failed = false) {
+  // Outside .markdown-body so the card keeps interface typography.
+  output.className = "unlock-host";
+  output.innerHTML = `
     <div class="unlock-card-wrapper"><div class="unlock-card">
-      <div class="unlock-icon-container">${lockIcon}</div>
-      <h1 class="unlock-title">${failed ? "Decryption Failed" : "Decryption Key Required"}</h1>
+      ${lockIcon}
+      <h2 class="unlock-title">${failed ? "Decryption Failed" : "Decryption Key Required"}</h2>
       <p class="unlock-subtitle">${failed ? "Invalid decryption key or corrupted payload." : "This paste is encrypted. Open the complete link, including the key after #, or enter the key below."}</p>
       <div class="unlock-form-row">
         <input type="text" id="manualKeyInput" class="unlock-input" placeholder="Paste decryption key…" aria-label="Decryption key" aria-describedby="keyErr" autocomplete="off" spellcheck="false">
-        <button type="button" id="btnDecryptAction" class="btn-unlock-submit">${failed ? "Try Again" : "Decrypt"}</button>
+        <button type="button" id="btnDecryptAction" class="btn-save btn-unlock-submit">${failed ? "Try Again" : "Decrypt"}</button>
       </div>
       <p id="keyErr" class="unlock-err-msg" role="alert">${failed ? "Check the complete link or ask the sender for the correct key." : ""}</p>
     </div></div>`;
-  const input = outputEl.querySelector<HTMLInputElement>("#manualKeyInput");
-  const button = outputEl.querySelector<HTMLButtonElement>("#btnDecryptAction");
-  const error = outputEl.querySelector<HTMLElement>("#keyErr");
+  const input = output.querySelector<HTMLInputElement>("#manualKeyInput");
+  const button = output.querySelector<HTMLButtonElement>("#btnDecryptAction");
+  const error = output.querySelector<HTMLElement>("#keyErr");
   const submit = () => {
-    const value = input?.value.trim().replace(/^#/, "") ?? "";
+    const value = input?.value.trim().replace(/^.*#/, "") ?? "";
     if (!value) {
       if (error) error.textContent = "Enter the decryption key.";
       return;
     }
     if (button) button.disabled = true;
-    if (location.hash === `#${value}`) initPageViewer();
-    else location.hash = value;
+    if (window.location.hash === `#${value}`) initPageViewer();
+    else window.location.hash = value;
   };
   button?.addEventListener("click", submit);
   input?.addEventListener("keydown", (event) => {
@@ -258,102 +277,75 @@ function showUnlockCard(outputEl: HTMLElement, failed = false) {
   if (matchMedia("(hover: hover) and (pointer: fine)").matches) input?.focus();
 }
 
+function showExcerpt(output: HTMLElement, plaintext: string) {
+  output.innerHTML = "";
+  const text = stripRasterDataUrls(plaintext);
+  if (text.length > MAX_RENDER_CHARS) {
+    const note = document.createElement("p");
+    note.className = "large-paste-note";
+    note.textContent = `Large paste — showing the first ${MAX_RENDER_CHARS.toLocaleString("en-US")} characters as text. Copy or download to get the complete paste.`;
+    output.appendChild(note);
+  }
+  const pre = document.createElement("pre");
+  pre.className = "large-paste-excerpt";
+  const code = document.createElement("code");
+  code.textContent = text.slice(0, MAX_RENDER_CHARS);
+  pre.appendChild(code);
+  output.appendChild(pre);
+}
+
 let decryptGeneration = 0;
 
 async function initPageViewer() {
   const generation = ++decryptGeneration;
-  preserveHashOnBurnReveal();
+  prepareReveal();
   initPx0Data();
   startExpiryCountdown();
-  bindDeleteButton();
+  bindDelete();
+  bindSharing();
   const data = window.__PX0_DATA__;
-  if (!data) return;
+  const output = byId("output");
+  if (!data || !output) return;
+  bindActions();
 
-  const { isEncrypted, rawContent } = data;
-  const outputEl = document.getElementById("output");
-  if (!outputEl) return;
-
-  // Bind click event listeners (moved from inline onclick attributes for CSP compliance)
-  const copyContentBtn = document.getElementById("copyContentBtn");
-  if (copyContentBtn && !copyContentBtn.dataset.bound) {
-    copyContentBtn.addEventListener("click", copyContent);
-    copyContentBtn.dataset.bound = "1";
-  }
-  const downloadBtn = document.getElementById("downloadBtn");
-  if (downloadBtn && !downloadBtn.dataset.bound) {
-    downloadBtn.addEventListener("click", downloadContent);
-    downloadBtn.dataset.bound = "1";
-  }
-
-  if (!isEncrypted) {
-    revealPasteActions();
-    attachCodeBlockCopyButtons();
+  if (!data.isEncrypted) {
+    showActions();
+    decorate(output);
     return;
   }
 
-  const secretKeyBase64 = window.location.hash.substring(1);
-
-  if (!secretKeyBase64) {
-    showUnlockCard(outputEl);
+  const key = window.location.hash.slice(1);
+  if (!key) {
+    showUnlockCard(output);
     return;
   }
 
   let plaintext = "";
   try {
-    const keyBytes = base64UrlToBytes(secretKeyBase64);
-    const cryptoKey = await crypto.subtle.importKey(
-      "raw",
-      keyBytes,
-      { name: "AES-GCM" },
-      false,
-      ["decrypt"],
-    );
-
-    const combinedBytes = base64UrlToBytes(rawContent.slice(ENC_PREFIX.length));
-    const iv = combinedBytes.slice(0, 12);
-    const ciphertext = combinedBytes.slice(12);
-
-    const decrypted = await crypto.subtle.decrypt(
-      { name: "AES-GCM", iv },
-      cryptoKey,
-      ciphertext,
-    );
-    if (generation !== decryptGeneration) return;
-    plaintext = new TextDecoder().decode(decrypted);
-
-    window.__PX0_DECRYPTED_TEXT__ = plaintext;
+    plaintext = await decryptText(data.rawContent, key);
   } catch {
-    if (generation !== decryptGeneration) return;
-    showUnlockCard(outputEl, true);
+    if (generation === decryptGeneration) showUnlockCard(output, true);
     return;
   }
-
-  revealPasteActions();
+  if (generation !== decryptGeneration) return;
+  window.__PX0_DECRYPTED_TEXT__ = plaintext;
+  output.className = "markdown-body";
+  showActions();
 
   try {
-    const { renderMarkdown } = await import("/static/preview.js");
+    const module = await loadPreviewModule();
     if (generation !== decryptGeneration) return;
-
-    outputEl.innerHTML = renderMarkdown(plaintext);
-    attachCodeBlockCopyButtons();
+    const { ext } = path();
+    // Both renderers sanitize their output.
+    output.innerHTML = ext
+      ? module.renderCode(plaintext, ext)
+      : module.renderMarkdown(plaintext);
   } catch (err) {
     if (generation !== decryptGeneration) return;
     console.error("Failed to load preview renderer:", err);
-    outputEl.innerHTML = "";
-    if (stripRasterDataUrls(plaintext).length > MAX_RENDER_CHARS) {
-      const note = document.createElement("p");
-      note.className = "large-paste-note";
-      note.textContent = `Large paste — showing the first ${MAX_RENDER_CHARS.toLocaleString("en-US")} characters as text. Copy or download to get the complete paste.`;
-      outputEl.appendChild(note);
-    }
-    const pre = document.createElement("pre");
-    pre.className = "large-paste-excerpt";
-    const code = document.createElement("code");
-    code.textContent = plaintext.slice(0, MAX_RENDER_CHARS);
-    pre.appendChild(code);
-    outputEl.appendChild(pre);
-    attachCodeBlockCopyButtons();
+    showExcerpt(output, plaintext);
   }
+  decorate(output);
 }
 
 if (document.readyState === "loading") {
@@ -363,10 +355,13 @@ if (document.readyState === "loading") {
 } else {
   initPageViewer();
 }
-// Hash only ever carries the E2EE key; ignore hash changes once decrypted
-// (in-page #heading links must not re-render the unlock card).
+// The hash carries the E2EE key; once decrypted it no longer matters.
 window.addEventListener("hashchange", () => {
-  if (window.__PX0_DATA__?.isEncrypted && !window.__PX0_DECRYPTED_TEXT__) {
+  if (
+    byId("revealForm") ||
+    (window.__PX0_DATA__?.isEncrypted &&
+      window.__PX0_DECRYPTED_TEXT__ === undefined)
+  ) {
     initPageViewer();
   }
 });

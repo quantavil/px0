@@ -1,0 +1,564 @@
+@import "./_base.css";
+@import "./_markdown.css";
+
+@layer page {
+  body {
+    height: 100dvh;
+    overflow: hidden;
+  }
+
+  #pasteForm {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+  }
+
+  .writing-main {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+    width: 100%;
+    max-width: var(--page);
+    margin-inline: auto;
+    padding-inline: 1.5rem;
+  }
+
+  .editor-container {
+    display: grid;
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+    flex: 1;
+    min-height: 0;
+    border: 1px dashed transparent;
+    border-radius: var(--radius);
+
+    &.drag-over {
+      border-color: var(--accent);
+      background: var(--accent-fill);
+    }
+
+    & textarea {
+      width: 100%;
+      height: 100%;
+      min-height: 0;
+      resize: none;
+      border: 0;
+      outline: none;
+      background: transparent;
+      padding: 1.1rem 0.25rem;
+      font: 1rem / 1.65 var(--mono);
+      font-size: 16px;
+      tab-size: 4;
+      caret-color: var(--accent);
+
+      &::placeholder {
+        color: var(--text-dim);
+      }
+    }
+
+    & .preview-pane {
+      display: none;
+      min-width: 0;
+      min-height: 0;
+      overflow: auto;
+      padding: 1.1rem 0.25rem;
+    }
+
+    &.split-active {
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+
+      & textarea {
+        padding-right: 1.25rem;
+      }
+
+      & .preview-pane {
+        display: block;
+        padding-left: 1.5rem;
+        border-left: 1px solid var(--line);
+      }
+    }
+
+    &.preview-active {
+      & textarea {
+        display: none;
+      }
+
+      & .preview-pane {
+        display: block;
+      }
+
+      & .preview-pane > * {
+        max-width: 72ch;
+        margin-inline: auto;
+      }
+    }
+  }
+
+  .preview-empty {
+    color: var(--text-dim);
+    font: 0.95rem var(--sans);
+  }
+
+  .statusbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.25rem 0.75rem;
+    min-height: 40px;
+    padding-block: 0.25rem;
+    border-top: 1px solid var(--line);
+    font-size: 0.8rem;
+    color: var(--text-dim);
+  }
+
+  .status-left {
+    display: flex;
+    flex: 1;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.2rem 0.75rem;
+    min-width: 0;
+
+    & > span:empty {
+      display: none;
+    }
+  }
+
+  #charCount {
+    font-family: var(--mono);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  #pasteForm:has(textarea:focus-visible) #charCount {
+    color: var(--text);
+  }
+
+  .upload-status {
+    color: var(--accent);
+  }
+
+  .save-error {
+    flex-basis: 100%;
+    order: -1;
+    color: var(--danger);
+    cursor: pointer;
+    overflow-wrap: anywhere;
+  }
+
+  .draft-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+  }
+
+  .draft-discard {
+    min-height: 28px;
+    padding: 0 0.6rem;
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius-pill);
+    background: transparent;
+    color: var(--text-muted);
+    cursor: pointer;
+
+    &:hover {
+      color: var(--accent);
+      border-color: var(--accent-line);
+    }
+  }
+
+  .lang-select {
+    flex-shrink: 0;
+    max-width: 11rem;
+    font-size: 0.8rem;
+  }
+
+  .attachments-tray {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    padding-block: 0.4rem;
+    border-top: 1px solid var(--line);
+    min-width: 0;
+  }
+
+  .attachments-summary {
+    flex-shrink: 0;
+    font-size: 0.78rem;
+    color: var(--text-dim);
+  }
+
+  .attachments-list {
+    display: flex;
+    gap: 0.5rem;
+    min-width: 0;
+    overflow-x: auto;
+  }
+
+  .attachment-chip {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: 0.45rem;
+    padding: 0.2rem 0.25rem 0.2rem 0.3rem;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--surface-2);
+    font-size: 0.78rem;
+
+    &.unused {
+      border-style: dashed;
+
+      & .attachment-thumb {
+        opacity: 0.45;
+      }
+    }
+  }
+
+  .attachment-thumb {
+    width: 30px;
+    height: 30px;
+    object-fit: cover;
+    border-radius: 6px;
+  }
+
+  .attachment-name {
+    max-width: 10rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .attachment-size,
+  .attachment-note {
+    color: var(--text-dim);
+  }
+
+  .attachment-btn-remove {
+    width: 30px;
+    height: 30px;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: var(--text-muted);
+    cursor: pointer;
+
+    &:hover {
+      color: var(--danger);
+      background: var(--danger-fill);
+    }
+  }
+
+  .footer-bar {
+    margin-block: 0.25rem 0.75rem;
+  }
+
+  .footer-left,
+  .footer-right {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-width: 0;
+  }
+
+  .mode-seg {
+    display: inline-flex;
+    gap: 2px;
+    padding: 2px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-pill);
+    background: var(--surface-1);
+  }
+
+  .seg-option {
+    display: inline-flex;
+    position: relative;
+    cursor: pointer;
+
+    & input {
+      position: absolute;
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    & .badge {
+      justify-content: center;
+      min-height: 32px;
+      padding-inline: 0.8rem;
+      border-color: transparent;
+      background: transparent;
+      color: var(--text-dim);
+    }
+
+    & input:checked + .badge-public {
+      color: var(--text);
+      background: var(--surface-2);
+      border-color: var(--line-strong);
+    }
+
+    & input:checked + .badge-encrypted {
+      color: var(--ok);
+      background: var(--ok-fill);
+      border-color: var(--ok-line);
+    }
+
+    & input:focus-visible + .badge {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+  }
+
+  .seg-short {
+    display: none;
+  }
+
+  #ttlInput[data-burn="true"] {
+    color: var(--danger);
+    border-color: var(--danger-line);
+    background-color: var(--danger-fill);
+  }
+
+  /* Success dialog */
+  .px-modal-card.is-burn h2 svg {
+    color: var(--danger);
+  }
+
+  .px-modal-badges {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+  }
+
+  .px-modal-link-box {
+    display: flex;
+    gap: 0.5rem;
+  }
+
+  .px-modal-input {
+    flex: 1;
+    min-width: 0;
+    min-height: 40px;
+    padding: 0 0.8rem;
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius);
+    background: var(--surface-2);
+    font: 0.85rem var(--mono);
+  }
+
+  .px-modal-burn-warning {
+    padding: 0.7rem 0.85rem;
+    border: 1px solid var(--danger-line);
+    border-radius: var(--radius);
+    background: var(--danger-fill);
+    font-size: 0.85rem;
+  }
+
+  .px-modal-note {
+    color: var(--text-muted);
+    font-size: 0.8rem;
+
+    &:empty {
+      display: none;
+    }
+  }
+
+  /* My pastes */
+  .paste-list {
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+  }
+
+  .paste-item {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.5rem 0.6rem;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--surface-2);
+
+    & .paste-item-text {
+      flex: 1;
+      min-width: 0;
+    }
+
+    & a {
+      display: block;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      color: var(--text);
+    }
+
+    & small {
+      color: var(--text-dim);
+    }
+  }
+
+  /* Help & privacy popover */
+  .help-popover {
+    inset: auto 1rem 4.75rem auto;
+    width: min(26rem, calc(100% - 2rem));
+    font-size: 0.85rem;
+
+    & .dialog-card {
+      gap: 0.75rem;
+    }
+
+    & h2 {
+      font-size: 0.95rem;
+    }
+
+    & p {
+      color: var(--text-muted);
+    }
+
+    & label {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      min-height: 44px;
+      cursor: pointer;
+    }
+
+    & input[type="checkbox"] {
+      width: 1.1rem;
+      height: 1.1rem;
+      accent-color: var(--accent);
+    }
+
+    & dl {
+      display: grid;
+      grid-template-columns: auto 1fr;
+      gap: 0.3rem 1rem;
+    }
+
+    & dd {
+      color: var(--text-muted);
+    }
+
+    & kbd,
+    & pre {
+      font: 0.75rem var(--mono);
+    }
+
+    & pre {
+      padding: 0.6rem;
+      overflow-x: auto;
+      background: var(--bg);
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+    }
+  }
+}
+
+@layer adapt {
+  @media (max-width: 640px) {
+    .writing-main {
+      padding-inline: 0.75rem;
+    }
+
+    .footer-bar {
+      margin-block: 0;
+    }
+
+    .footer-left {
+      gap: 0.3rem;
+    }
+
+    .seg-full {
+      display: none;
+    }
+
+    .seg-short {
+      display: inline;
+    }
+
+    .seg-option .badge {
+      min-width: 56px;
+      min-height: 44px;
+      padding-inline: 0.45rem;
+
+      & svg {
+        display: none;
+      }
+    }
+
+    #btnSplit {
+      display: none;
+    }
+
+    .btn-save {
+      padding: 0 0.9rem;
+
+      & svg {
+        display: none;
+      }
+    }
+
+    .lang-select {
+      font-size: 0.85rem;
+    }
+
+    .attachments-summary {
+      display: none;
+    }
+
+    .attachment-name {
+      max-width: 6rem;
+    }
+
+    .attachment-btn-remove {
+      width: 44px;
+      height: 44px;
+    }
+
+    .draft-discard {
+      min-height: 36px;
+    }
+
+    .help-popover {
+      inset: auto 0 0 0;
+      width: 100%;
+      max-width: 100%;
+      border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+    }
+  }
+
+  @media (max-width: 374px) {
+    .topbar .brand {
+      display: none;
+    }
+  }
+
+  /* Short landscape screens: tighten the chrome so the editor keeps room. */
+  @media (max-height: 480px) {
+    .topbar {
+      margin-top: 0.25rem;
+      top: 0.25rem;
+      min-height: 46px;
+      padding-block: 0.1rem;
+    }
+
+    .footer-bar {
+      margin-block: 0.1rem 0.25rem;
+      min-height: 46px;
+      padding-block: 0.1rem;
+    }
+
+    .editor-container textarea {
+      padding-block: 0.5rem;
+    }
+  }
+
+  @media print {
+    body {
+      height: auto;
+      overflow: visible;
+    }
+  }
+}

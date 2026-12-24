@@ -10,9 +10,9 @@ test.describe('px0 E2E Browser Test Suite', () => {
     // Plaintext is the default mode; E2EE is opt-in via the footer seg.
     await expect(page.locator('#modePlaintext')).toBeChecked();
     await expect(page.locator('#toggleLabel')).toContainText('Encrypted');
-    // Status strip above the editor holds counter + split; footer is one row.
-    await expect(page.locator('.util-strip #charCount')).toContainText('0 lines · 0 B');
-    await expect(page.locator('.util-strip #btnSplit')).toBeVisible();
+    // The top bar holds the view switch, the status bar the counter.
+    await expect(page.locator('.statusbar #charCount')).toContainText('0 lines · 0 B');
+    await expect(page.locator('.topbar #btnSplit')).toBeVisible();
     await expect(page.locator('.footer-bar #saveBtn')).toBeVisible();
 
     const textarea = page.locator('#content');
@@ -212,9 +212,8 @@ func main() {
   test('7. Burn-After-Read paste creation and self-destruction in browser', async ({ page }) => {
     await page.goto('/');
 
-    // Select "Burn After Read" from custom dropdown (plaintext is default)
-    await page.locator('#ttlTrigger').click();
-    await page.locator('.ttl-option[data-ttl="burn"]').click();
+    // Select "Burn After Read" (plaintext is default)
+    await page.locator('#ttlInput').selectOption('burn');
 
     const sensitiveNote = '# Top Secret Burn Note\n\nSelf destructing after 1 view!';
     await page.locator('#content').fill(sensitiveNote);
@@ -325,8 +324,8 @@ func main() {
     await page.goto(`/${id}`);
     await expect(page.locator('.badge-public')).toContainText('Plaintext');
     // A badge's text, fill and border must all come from one colour token.
-    await expect(page.locator('.badge-public')).toHaveCSS('color', 'rgb(88, 166, 255)');
-    await expect(page.locator('.badge-public')).toHaveCSS('border-color', 'rgba(88, 166, 255, 0.35)');
+    await expect(page.locator('.badge-public')).toHaveCSS('color', 'rgb(92, 87, 78)');
+    await expect(page.locator('.badge-public')).toHaveCSS('border-color', 'rgba(60, 45, 20, 0.24)');
     await expect(page.locator('.markdown-body h1')).toHaveText('Visual Consistency Paste');
 
     // Tables must actually render as tables — GFM tables had no styling at all,
@@ -361,26 +360,15 @@ func main() {
     await expect(page.locator('header .btn-action').first()).toBeVisible();
   });
 
-  test('11. TTL listbox is keyboard operable and marks the default option', async ({ page }) => {
+  test('11. Expiry is a labelled native select with a marked default', async ({ page }) => {
     await page.goto('/');
 
-    // The default TTL (1d) only carried aria-selected server-side, so the
-    // checkmark and amber highlight were missing until the user picked something.
-    await page.locator('#ttlTrigger').click();
-    await expect(page.locator('.ttl-option[data-ttl="1d"]')).toHaveClass(/selected/);
-    await page.keyboard.press('Escape');
-    await expect(page.locator('#ttlMenu')).toBeHidden();
-
-    // Options are <li>s: without a roving tabindex the whole control was mouse-only.
-    await page.locator('#ttlTrigger').focus();
-    await page.keyboard.press('ArrowDown');
-    await expect(page.locator('#ttlMenu')).toBeVisible();
+    const ttl = page.getByRole('combobox', { name: 'Expires after' });
+    await expect(ttl).toHaveValue('1d');
+    await ttl.focus();
     await page.keyboard.press('ArrowUp');
-    await page.keyboard.press('Enter');
-
-    await expect(page.locator('#ttlInput')).toHaveValue('1h');
-    await expect(page.locator('#ttlValue')).toHaveText('1 Hour');
-    await expect(page.locator('#ttlTrigger')).toBeFocused();
+    await expect(ttl).toHaveValue('1h');
+    await expect(ttl).toBeFocused();
   });
 
   test('12. Empty save shows the inline error, not the native validation bubble', async ({ page }) => {
@@ -457,15 +445,59 @@ func main() {
     expect(await textarea.inputValue()).toBe('- First item\n');
   });
 
-  test('16. Obsidian is the pinned theme with no toggle', async ({ page }) => {
+  test('16. Light by default; the dim toggle persists across pages', async ({ page }) => {
+    // The OS preference does not pick the theme.
+    await page.emulateMedia({ colorScheme: 'dark' });
     await page.goto('/');
+    const html = page.locator('html');
+    await expect(html).toHaveAttribute('data-theme', 'light');
+    await expect(page.locator('body')).toBeVisible();
+    await expect(html).toHaveCSS('background-color', 'rgb(247, 245, 240)');
 
-    // Single-theme build: no toggle control, obsidian pinned statically.
-    await expect(page.locator('#btnThemeToggle')).toHaveCount(0);
-    await expect(page.locator('html')).toHaveAttribute('data-theme', 'obsidian');
+    await page.getByRole('button', { name: 'Switch to dim theme' }).click();
+    await expect(html).toHaveAttribute('data-theme', 'dim');
+    await expect(html).toHaveCSS('background-color', 'rgb(30, 33, 41)');
+    await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#1e2129');
 
     await page.reload();
-    await expect(page.locator('html')).toHaveAttribute('data-theme', 'obsidian');
+    await expect(html).toHaveAttribute('data-theme', 'dim');
+    await page.goto('/missingThemeFixture');
+    await expect(html).toHaveAttribute('data-theme', 'dim');
+    await page.getByRole('button', { name: 'Switch to light theme' }).click();
+    await page.goto('/');
+    await expect(html).toHaveAttribute('data-theme', 'light');
+  });
+
+  test('17. A code paste carries its syntax in the link and renders numbered lines', async ({ page }) => {
+    await page.goto('/');
+    await page.locator('#content').fill('def add(a, b):\n    return a + b');
+    await page.locator('#langSelect').selectOption('py');
+    await page.locator('label:has(#e2eeToggle)').click();
+    await page.locator('#saveBtn').click();
+    await expect(page.locator('#pxPasteUrl')).toHaveValue(/\.py#/);
+    await page.goto(await page.locator('#pxPasteUrl').inputValue());
+    await expect(page.locator('#output .code-view .sh__line')).toHaveCount(2);
+    await page.locator('#wrapBtn').click();
+    await expect(page.locator('#output .code-view')).toHaveClass(/wrap/);
+    await page.locator('#qrBtn').click();
+    await expect(page.locator('#qrPanel svg')).toBeVisible();
+  });
+
+  test('18. An encrypted burn link without its key cannot be revealed', async ({ page }) => {
+    await page.goto('/');
+    await page.locator('#content').fill('sealed once');
+    await page.locator('label:has(#e2eeToggle)').click();
+    await page.locator('#ttlInput').selectOption('burn');
+    await page.locator('#saveBtn').click();
+    const url = await page.locator('#pxPasteUrl').inputValue();
+
+    await page.goto(url.split('#')[0]!);
+    await expect(page.locator('#revealBtn')).toBeDisabled();
+    await expect(page.locator('#revealNote')).toContainText('decryption key');
+
+    await page.goto(url);
+    await page.locator('#revealBtn').click();
+    await expect(page.locator('#output')).toContainText('sealed once');
   });
 
 });

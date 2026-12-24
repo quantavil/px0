@@ -28,7 +28,7 @@ async function runViewer(rawContent, hash = "") {
       finish();
     },
   };
-  const actions = { style: {} };
+  const actions = { hidden: true };
   const document = {
     readyState: "complete",
     getElementById(id) {
@@ -116,6 +116,6 @@ test("preview network failure bounds displayed text and retains full decrypted c
     ),
   );
   assert.equal(result.window.__PX0_DECRYPTED_TEXT__, text);
-  assert.equal(result.actions.style.display, "flex");
+  assert.equal(result.actions.hidden, false);
   assert.deepEqual(result.imports, ["/static/preview.js"]);
 });

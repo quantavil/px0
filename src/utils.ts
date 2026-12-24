@@ -1,5 +1,4 @@
-// Storage sentinels, defined once so worker and client can't drift apart.
-export const BURN_PREFIX = "__PX0_BURN__:";
+// Marks ciphertext, defined once so worker and client can't drift apart.
 export const ENC_PREFIX = "__PX0_ENC__:";
 
 export const THIRTY_DAYS_IN_SECONDS = 30 * 24 * 60 * 60; // 2,592,000 seconds

@@ -6,7 +6,8 @@ export interface ImageAttachment {
 }
 
 const FIG_DEF_REGEX =
-  /^\s*\[(fig-\d+)\]:\s*(data:image\/(?:png|jpe?g|webp|gif|avif)[^\s]+)\s*$/gim;
+  /^[ \t]*\[(fig-\d+)\]:[ \t]*(data:image\/(?:png|jpe?g|webp|gif|avif)[^\s]+)[ \t]*$/i;
+const FENCE_REGEX = /^ {0,3}(?:```|~~~)/;
 
 export function estimateDataUrlBytes(dataUrl: string): number {
   const commaIdx = dataUrl.indexOf(",");
@@ -22,40 +23,86 @@ export function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+/**
+ * Pulls image data-URI definitions out of markdown. Lines inside fenced code
+ * blocks are content, not definitions, and stay where they are.
+ */
 export function parseAttachments(rawMd: string): {
   cleanContent: string;
   attachments: ImageAttachment[];
 } {
-  const matches = Array.from(rawMd.matchAll(FIG_DEF_REGEX));
-  if (!matches.length) {
-    return { cleanContent: rawMd, attachments: [] };
+  const kept: string[] = [];
+  const definitions = new Map<string, string>();
+  let fenced = false;
+
+  for (const line of rawMd.split("\n")) {
+    if (FENCE_REGEX.test(line)) fenced = !fenced;
+    const match = fenced ? null : line.replace(/\r$/, "").match(FIG_DEF_REGEX);
+    if (!match) {
+      kept.push(line);
+      continue;
+    }
+    const id = match[1].toLowerCase();
+    if (!definitions.has(id)) definitions.set(id, match[2]);
   }
 
-  const attachments: ImageAttachment[] = [];
-  const foundIds = new Set<string>();
+  if (!definitions.size) return { cleanContent: rawMd, attachments: [] };
 
-  for (const match of matches) {
-    const id = match[1];
-    const dataUrl = match[2];
-    if (foundIds.has(id)) continue;
-    foundIds.add(id);
-
-    const altRegex = new RegExp(`!\\[([^\\]]*)\\]\\[${id}\\]`, "i");
-    const altMatch = rawMd.match(altRegex);
-    const altText = altMatch?.[1]?.trim();
-    const name = altText || id;
-
-    attachments.push({
+  const attachments = Array.from(definitions, ([id, dataUrl]) => {
+    const alt = rawMd.match(new RegExp(`!\\[([^\\]]*)\\]\\[${id}\\]`, "i"));
+    return {
       id,
-      name,
+      name: alt?.[1]?.trim() || id,
       dataUrl,
       byteSize: estimateDataUrlBytes(dataUrl),
-    });
+    };
+  });
+
+  return { cleanContent: kept.join("\n").trimEnd(), attachments };
+}
+
+/** Figure ids the text actually points at; only these get published. */
+export function referencedIds(markdown: string): Set<string> {
+  return new Set(
+    Array.from(markdown.matchAll(/\[(fig-\d+)\]/gi), (m) => m[1].toLowerCase()),
+  );
+}
+
+/**
+ * Folds pasted markdown that carries its own image definitions into the current
+ * document, renumbering ids that are already taken by a different image.
+ */
+export function mergeAttachments(
+  existing: ImageAttachment[],
+  documentText: string,
+  pasted: string,
+): { text: string; added: ImageAttachment[] } {
+  const parsed = parseAttachments(pasted);
+  const all = [...existing];
+  const added: ImageAttachment[] = [];
+  const renames = new Map<string, string>();
+
+  for (const attachment of parsed.attachments) {
+    const taken = all.find((a) => a.id === attachment.id);
+    if (taken?.dataUrl === attachment.dataUrl) continue;
+    let id = attachment.id;
+    if (taken || referencedIds(documentText).has(id)) {
+      id = getNextFigId(all, `${documentText}\n${parsed.cleanContent}`);
+      renames.set(attachment.id, id);
+    }
+    const next = { ...attachment, id };
+    all.push(next);
+    added.push(next);
   }
 
-  const cleanContent = rawMd.replace(FIG_DEF_REGEX, "").trimEnd();
-
-  return { cleanContent, attachments };
+  const text = parsed.cleanContent.replace(
+    /\[(fig-\d+)\]/gi,
+    (ref, id: string) => {
+      const next = renames.get(id.toLowerCase());
+      return next ? `[${next}]` : ref;
+    },
+  );
+  return { text, added };
 }
 
 export function formatMarkdownWithAttachments(

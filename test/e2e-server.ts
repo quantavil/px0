@@ -1,4 +1,4 @@
-import app from "../src/index";
+import app from "./local-app";
 
 const port = Number(process.env.PORT) || 3000;
 

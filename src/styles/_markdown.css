@@ -1,0 +1,312 @@
+/* Rendered content: the viewer and the live preview share these rules. */
+@layer content {
+  .markdown-body {
+    font-family: var(--serif);
+    font-size: 1.125rem;
+    line-height: 1.7;
+    color: var(--text);
+    overflow-wrap: break-word;
+
+    & > :first-child {
+      margin-top: 0;
+    }
+
+    & :is(h1, h2, h3, h4, h5, h6) {
+      line-height: 1.25;
+      letter-spacing: -0.015em;
+      margin: 1.6em 0 0.6em;
+    }
+
+    & :is(h1, h2) {
+      padding-bottom: 0.35em;
+      border-bottom: 1px solid var(--line);
+    }
+
+    & h1 {
+      font-size: 1.85em;
+    }
+
+    & h2 {
+      font-size: 1.4em;
+    }
+
+    & h3 {
+      font-size: 1.2em;
+    }
+
+    & :is(h4, h5, h6) {
+      font-size: 1em;
+    }
+
+    & p {
+      margin-bottom: 1rem;
+    }
+
+    & :is(ul, ol) {
+      margin: 0.75rem 0 1rem 1.6rem;
+    }
+
+    & li {
+      margin-bottom: 0.3rem;
+
+      & > :is(ul, ol) {
+        margin-block: 0.3rem;
+      }
+
+      &:has(> input[type="checkbox"]) {
+        list-style: none;
+        margin-left: -1.3rem;
+      }
+    }
+
+    & input[type="checkbox"] {
+      margin-right: 0.5rem;
+      accent-color: var(--accent);
+    }
+
+    & blockquote {
+      margin: 1rem 0;
+      padding: 0.5rem 1rem;
+      border-left: 3px solid var(--accent);
+      border-radius: 0 var(--radius) var(--radius) 0;
+      background: var(--accent-fill);
+
+      & > :last-child {
+        margin-bottom: 0;
+      }
+    }
+
+    & hr {
+      height: 1px;
+      border: 0;
+      margin: 2rem 0;
+      background: var(--line-strong);
+    }
+
+    & a {
+      color: var(--accent);
+      text-underline-offset: 3px;
+      text-decoration-color: var(--accent-line);
+
+      &:hover {
+        text-decoration-color: currentColor;
+      }
+    }
+
+    & del {
+      color: var(--text-muted);
+    }
+
+    & table {
+      display: block;
+      width: max-content;
+      max-width: 100%;
+      overflow-x: auto;
+      border-collapse: collapse;
+      margin: 1.25rem 0;
+      font-size: 0.9em;
+    }
+
+    & :is(th, td) {
+      border: 1px solid var(--line-strong);
+      padding: 0.45rem 0.8rem;
+      text-align: left;
+    }
+
+    & th {
+      background: var(--accent-fill);
+      color: var(--accent);
+    }
+
+    & tbody tr:nth-child(even) {
+      background: var(--accent-fill);
+    }
+
+    & img {
+      display: block;
+      max-width: 100%;
+      height: auto;
+      margin: 1rem 0;
+      border-radius: var(--radius);
+    }
+
+    & pre {
+      position: relative;
+      margin: 1.25rem 0;
+      padding: 1rem 1.25rem;
+      overflow-x: auto;
+      background: var(--surface-1);
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      line-height: 1.6;
+      tab-size: 4;
+    }
+
+    & code {
+      font-family: var(--mono);
+      font-size: 0.82em;
+    }
+
+    & :not(pre) > code {
+      padding: 0.12rem 0.38rem;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      background: var(--surface-2);
+      color: var(--accent);
+    }
+  }
+
+  /* A whole paste shown as source code, with line numbers. */
+  .markdown-body .code-view {
+    margin-top: 0;
+    padding-left: 0.75rem;
+    counter-reset: line;
+
+    & .sh__line::before {
+      counter-increment: line;
+      content: counter(line);
+      display: inline-block;
+      width: 3.5ch;
+      margin-right: 1.5ch;
+      text-align: right;
+      color: var(--text-dim);
+      user-select: none;
+    }
+
+    &.wrap code {
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+  }
+
+  .code-copy-btn {
+    position: absolute;
+    top: 0.5rem;
+    right: 0.5rem;
+    display: inline-grid;
+    place-items: center;
+    width: 30px;
+    height: 30px;
+    border: 1px solid var(--line-strong);
+    border-radius: 8px;
+    background: var(--surface-2);
+    color: var(--text-muted);
+    cursor: pointer;
+    opacity: 0;
+    transition: opacity 0.15s;
+
+    &:focus-visible,
+    &.copied {
+      opacity: 1;
+    }
+
+    &:hover {
+      color: var(--accent);
+      border-color: var(--accent-line);
+    }
+
+    &.copied {
+      color: var(--ok);
+      border-color: var(--ok-line);
+    }
+  }
+
+  pre:hover .code-copy-btn {
+    opacity: 1;
+  }
+
+  @media (hover: none) {
+    .code-copy-btn {
+      opacity: 0.75;
+      width: 40px;
+      height: 40px;
+    }
+  }
+
+  @media (max-width: 640px) {
+    .markdown-body {
+      font-size: 1.05rem;
+    }
+  }
+
+  .sh__token--keyword {
+    color: var(--sh-keyword);
+    font-weight: 600;
+  }
+
+  .sh__token--string {
+    color: var(--sh-string);
+  }
+
+  .sh__token--comment {
+    color: var(--sh-comment);
+    font-style: italic;
+  }
+
+  .sh__token--number {
+    color: var(--sh-number);
+  }
+
+  .sh__token--identifier {
+    color: var(--sh-identifier);
+  }
+
+  .sh__token--sign {
+    color: var(--sh-sign);
+  }
+
+  .sh__token--class {
+    color: var(--sh-class);
+  }
+
+  .sh__token--property {
+    color: var(--sh-property);
+  }
+
+  .sh__token--entity {
+    color: var(--sh-entity);
+  }
+
+  .large-paste-note {
+    margin-bottom: 1rem;
+    color: var(--text-muted);
+    font: 0.85rem / 1.5 var(--sans);
+  }
+
+  .large-paste-excerpt {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+}
+
+/* Footnotes (marked-footnote). */
+@layer content {
+  .markdown-body {
+    & sup {
+      font-size: 0.72em;
+      line-height: 0;
+
+      & a {
+        padding: 0 0.15em;
+        text-decoration: none;
+      }
+    }
+
+    & :is(.footnotes, [data-footnotes]) {
+      margin-top: 2.5rem;
+      padding-top: 0.75rem;
+      border-top: 1px solid var(--line-strong);
+      color: var(--text-muted);
+      font-size: 0.88em;
+
+      & p {
+        margin-bottom: 0.4rem;
+      }
+    }
+
+    & [id*="-fn-"]:target {
+      background: var(--accent-fill);
+      border-radius: 4px;
+    }
+  }
+}

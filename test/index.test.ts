@@ -1,10 +1,5 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { formatTimeLeft } from "../src/client/shared";
-import app, {
-  pruneRateLimitMap,
-  rateLimitMap,
-  setInMemoryPaste,
-} from "../src/index";
 import { renderMarkdown, sanitizeOutputHtml } from "../src/server-renderer";
 import {
   bytesToBase64,
@@ -16,6 +11,7 @@ import {
   sanitizeHtml,
   THIRTY_DAYS_IN_SECONDS,
 } from "../src/utils";
+import app, { pruneRateLimitMap, rateLimitMap } from "./local-app";
 
 describe("Pastebin Core Utilities & Security", () => {
   test("generateShortId produces 8-character URL-safe string", () => {
@@ -91,7 +87,7 @@ describe("Client Shared Utilities & Post-Sanitizer", () => {
     const md =
       "# Title\n\n- [ ] Todo item\n- [x] Done item\n- Normal bullet\n\n1. Numbered item\n\n~~strikethrough~~";
     const parsed = renderMarkdown(md);
-    expect(parsed).toContain("<h1>Title</h1>");
+    expect(parsed).toContain('<h1 id="md-title">Title</h1>');
     expect(parsed).toContain('type="checkbox"');
     expect(parsed).toContain("checked");
     expect(parsed).toContain("Normal bullet");
@@ -167,8 +163,9 @@ describe("Hono Security & Route Handlers", () => {
     expect(res.headers.get("Cache-Control")).toContain("no-cache");
     const jsText = await res.text();
     expect(jsText.length).toBeGreaterThan(100);
-    // Bundle size optimization: landing script is lightweight and does not bundle heavy parsers
-    expect(jsText.length).toBeLessThan(30000);
+    // The editor bundle stays light: parsers and QR are loaded on demand.
+    expect(jsText.length).toBeLessThan(40000);
+    expect(jsText).not.toContain("DOMPurify");
   });
 
   test("GET /static/viewer.js returns minified client viewer script with 200 OK", async () => {
@@ -178,8 +175,8 @@ describe("Hono Security & Route Handlers", () => {
     expect(res.headers.get("Cache-Control")).toContain("no-cache");
     const jsText = await res.text();
     expect(jsText.length).toBeGreaterThan(100);
-    // Bundle size optimization: viewer script is lightweight and does not bundle heavy parsers
-    expect(jsText.length).toBeLessThan(20000);
+    expect(jsText.length).toBeLessThan(18000);
+    expect(jsText).not.toContain("DOMPurify");
   });
 
   test("GET /static/preview.js returns minified client preview script with 200 OK", async () => {
@@ -325,7 +322,7 @@ describe("Hono Security & Route Handlers", () => {
     const viewRes = await app.request(`/${data.id}`);
     expect(viewRes.status).toBe(200);
     const htmlText = await viewRes.text();
-    expect(htmlText).toContain("<h1>Test Paste</h1>");
+    expect(htmlText).toContain('<h1 id="md-test-paste">Test Paste</h1>');
     expect(htmlText).toContain("<strong>test</strong>");
 
     // Verify retrieval via GET /raw/:id
@@ -370,7 +367,7 @@ describe("Hono Security & Route Handlers", () => {
     expect(prefetchHtml).toContain("/static/viewer.js");
 
     // Confirmed view -> Returns 200 OK with Burned After Read badge
-    const firstView = await app.request(`/${data.id}?confirm=1`);
+    const firstView = await app.request(`/${data.id}`, { method: "POST" });
     expect(firstView.status).toBe(200);
     const firstHtml = await firstView.text();
     expect(firstHtml).toContain("Burned");
@@ -442,13 +439,6 @@ describe("Hono Security & Route Handlers", () => {
     // Subsequent GET returns 404
     const checkView = await app.request(`/${data.id}`);
     expect(checkView.status).toBe(404);
-  });
-
-  test("legacy password pastes retire with 410 instead of rendering ciphertext", async () => {
-    const passwordPayload = "__PX0_PASS__:salt123:iv123:ciphertext123";
-    setInMemoryPaste("legacyPassTest", passwordPayload, 86400);
-    const viewRes = await app.request("/legacyPassTest");
-    expect(viewRes.status).toBe(410);
   });
 
   test("POST /api/paste handles E2EE encrypted payload format correctly", async () => {
@@ -647,19 +637,38 @@ describe("Hono Security & Route Handlers", () => {
     expect(landingHtml).not.toContain('id="inlinePassInput"');
   });
 
-  test("SSR templates pin obsidian theme statically with no bootstrap script", async () => {
-    const landingRes = await app.request("/");
-    expect(landingRes.status).toBe(200);
-    const landingHtml = await landingRes.text();
-    expect(landingHtml).toContain('data-theme="obsidian"');
-    expect(landingHtml).not.toContain("px0_theme");
-    expect(landingHtml).not.toContain('id="btnThemeToggle"');
+  test("SSR picks the theme from the cookie, light by default, with no inline script", async () => {
+    for (const path of ["/", "/nonexistent_page_123"]) {
+      const light = await app.request(path);
+      const html = await light.text();
+      expect(html).toContain('data-theme="light"');
+      expect(html).toContain('<meta name="theme-color" content="#f7f5f0">');
+      expect(html).toContain('id="themeToggle"');
+      expect(html).not.toMatch(/<script(?![^>]*\bsrc=)/);
+      expect(light.headers.get("Vary")).toContain("Cookie");
 
-    const notFoundRes = await app.request("/nonexistent_page_123");
-    expect(notFoundRes.status).toBe(404);
-    const notFoundHtml = await notFoundRes.text();
-    expect(notFoundHtml).toContain('data-theme="obsidian"');
-    expect(notFoundHtml).not.toContain('id="btnThemeToggle"');
+      const dim = await app.request(path, {
+        headers: { Cookie: "px0_theme=dim" },
+      });
+      const dimHtml = await dim.text();
+      expect(dimHtml).toContain('data-theme="dim"');
+      expect(dimHtml).toContain('<meta name="theme-color" content="#1e2129">');
+    }
+
+    const junk = await app.request("/", {
+      headers: { Cookie: 'px0_theme="><script>' },
+    });
+    expect(await junk.text()).toContain('data-theme="light"');
+  });
+
+  test("QR and theme scripts are served on their own", async () => {
+    for (const name of ["qr", "theme"]) {
+      const res = await app.request(`/static/${name}.js`);
+      expect(res.status).toBe(200);
+      expect(res.headers.get("Content-Type")).toContain(
+        "application/javascript",
+      );
+    }
   });
 
   test("SSR renders #deleteBtn with display: none for stranger hygiene", async () => {
@@ -674,7 +683,9 @@ describe("Hono Security & Route Handlers", () => {
     expect(viewRes.status).toBe(200);
     const htmlText = await viewRes.text();
     expect(htmlText).toContain('id="deleteBtn"');
-    expect(htmlText).toContain('style="display: none;"');
+    expect(htmlText).toMatch(
+      /<button[^>]*id="deleteBtn"[^>]*(?:\shidden\b|display:\s*none)/,
+    );
   });
 
   test("sanitizer blocks embedded tab/newline javascript: bypass", () => {
