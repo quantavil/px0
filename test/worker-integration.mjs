@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Miniflare } from "miniflare";
 
+const wrangler = JSON.parse(await readFile("wrangler.json", "utf8"));
 const persistence = await mkdtemp(join(tmpdir(), "px0-worker-"));
 const options = {
   resourcePersistencePath: persistence,
@@ -11,7 +12,7 @@ const options = {
     {
       config: {
         name: "px0-integration",
-        compatibilityDate: "2026-01-01",
+        compatibilityDate: wrangler.compatibility_date,
         manifest: {
           mainModule: "index.js",
           modules: {
@@ -30,7 +31,6 @@ const options = {
             worker: "px0-integration",
             exportName: "PasteStore",
           },
-          PASTES_KV: { type: "kv", id: "legacy-kv" },
         },
         exports: { PasteStore: { type: "durable-object", storage: "sqlite" } },
       },
@@ -41,6 +41,7 @@ let worker = new Miniflare(options);
 let checks = 0;
 const request = (path, init) =>
   worker.dispatchFetch(`https://px0.test${path}`, init);
+const reveal = (id) => request(`/${id}`, { method: "POST" });
 async function create(content, ttl = "1d", encrypted = false) {
   const response = await request("/api/paste", {
     method: "POST",
@@ -62,7 +63,7 @@ try {
       const { id } = await create("one-time secret", "burn");
       const responses = await Promise.all(
         Array.from({ length: 12 }, (_, i) =>
-          request(`${i % 2 ? "/raw" : ""}/${id}?confirm=1`),
+          i % 2 ? request(`/raw/${id}?confirm=1`) : reveal(id),
         ),
       );
       assert.equal(responses.filter((r) => r.status === 200).length, 1);
@@ -110,55 +111,6 @@ try {
     },
   );
   await check(
-    "legacy KV burn migrates once and cannot reappear from stale KV",
-    async () => {
-      const kv = await worker.getKVNamespace("PASTES_KV");
-      await kv.put("legacyBurnFixture", "__PX0_BURN__:legacy secret", {
-        metadata: {
-          createdAt: Date.now(),
-          ttlSeconds: 86400,
-          deleteToken: "legacy-token",
-        },
-      });
-      assert.equal((await request("/legacyBurnFixture")).status, 200);
-      const responses = await Promise.all(
-        Array.from({ length: 8 }, () =>
-          request("/legacyBurnFixture?confirm=1"),
-        ),
-      );
-      assert.equal(responses.filter((r) => r.status === 200).length, 1);
-      assert.equal((await request("/legacyBurnFixture?confirm=1")).status, 404);
-      assert.match(await kv.get("legacyBurnFixture"), /legacy secret/);
-    },
-  );
-  await check(
-    "legacy encrypted links retain encryption and deletion credentials",
-    async () => {
-      const kv = await worker.getKVNamespace("PASTES_KV");
-      await kv.put("legacyEncryptedFixture", "__PX0_ENC__:abc", {
-        metadata: {
-          createdAt: Date.now(),
-          ttlSeconds: 86400,
-          deleteToken: "old-token",
-        },
-      });
-      assert.match(
-        await (await request("/legacyEncryptedFixture")).text(),
-        /data-encrypted="true"/,
-      );
-      assert.equal(
-        (
-          await request("/api/paste/legacyEncryptedFixture", {
-            method: "DELETE",
-            headers: { "X-Delete-Token": "old-token" },
-          })
-        ).status,
-        200,
-      );
-      assert.equal((await request("/legacyEncryptedFixture")).status, 404);
-    },
-  );
-  await check(
     "ordinary literal sentinels are never mode metadata",
     async () => {
       const content = "__PX0_BURN__:__PX0_ENC__:literal";
@@ -171,16 +123,6 @@ try {
     },
   );
   await check(
-    "legacy expiry is enforced even if KV returns stale data",
-    async () => {
-      const kv = await worker.getKVNamespace("PASTES_KV");
-      await kv.put("expiredFixture", "old text", {
-        metadata: { createdAt: Date.now() - 7200000, ttlSeconds: 3600 },
-      });
-      assert.equal((await request("/expiredFixture")).status, 404);
-    },
-  );
-  await check(
     "expiry alarm clears storage without breaking later requests",
     async () => {
       const namespace = await worker.getDurableObjectNamespace("PASTE_STORE");
@@ -190,17 +132,8 @@ try {
         burn: false,
         encrypted: false,
         expiresAtMs: Date.now() + 200,
-        deleteToken: "alarm-token",
       };
-      assert.equal(
-        (
-          await stub.fetch("https://store/create?id=alarmFixture", {
-            method: "POST",
-            body: JSON.stringify(record),
-          })
-        ).status,
-        201,
-      );
+      assert.equal(await stub.create(record), true);
       await new Promise((resolve) => setTimeout(resolve, 500));
       assert.equal((await request("/alarmFixture")).status, 404);
       assert.equal((await request("/alarmFixture")).status, 404);
@@ -230,6 +163,29 @@ try {
       assert.equal(response.status, 413);
     },
   );
+  await check(
+    "emoji on a chunk boundary and unknown IDs behave on real SQLite",
+    async () => {
+      const content = `${"a".repeat(32767)}😀 tail`;
+      const { id } = await create(content);
+      assert.equal(await (await request(`/raw/${id}`)).text(), content);
+      assert.equal((await request("/neverStored1")).status, 404);
+      assert.equal((await request("/raw/neverStored1")).status, 404);
+    },
+  );
+  await check("HEAD and cross-site requests never consume", async () => {
+    const { id } = await create("still here", "burn");
+    await request(`/raw/${id}?confirm=1`, { method: "HEAD" });
+    const blocked = await request(`/${id}`, {
+      method: "POST",
+      headers: { "Sec-Fetch-Site": "cross-site" },
+    });
+    assert.equal(blocked.status, 403);
+    assert.equal(
+      await (await request(`/raw/${id}?confirm=1`)).text(),
+      "still here",
+    );
+  });
   await check(
     "/api/image returns 404 as server image proxy is removed",
     async () => {

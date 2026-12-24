@@ -197,7 +197,7 @@ test.describe("Client-Side WebP Image Compression & Reference Link Insertion", (
     await expect(editor).toHaveValue("Note before image");
   });
 
-  test("oversized file exceeding 10MB shows understandable error and preserves editor text", async ({
+  test("oversized file exceeding 25MB shows understandable error and preserves editor text", async ({
     page,
   }) => {
     await page.goto("/");
@@ -209,12 +209,12 @@ test.describe("Client-Side WebP Image Compression & Reference Link Insertion", (
     await fileInput.setInputFiles({
       name: "huge.png",
       mimeType: "image/png",
-      buffer: Buffer.alloc(11 * 1024 * 1024),
+      buffer: Buffer.alloc(26 * 1024 * 1024),
     });
 
     // Error should be shown
     const saveError = page.locator("#saveError");
-    await expect(saveError).toContainText("exceeds 10MB limit");
+    await expect(saveError).toContainText("exceeds 25MB limit");
 
     // uploadStatus must not be stuck on "Compressing image…"
     await expect(page.locator("#uploadStatus")).toHaveText("");
@@ -274,8 +274,9 @@ test.describe("Client-Side WebP Image Compression & Reference Link Insertion", (
 
     const box = await page.locator("#btnUpload").boundingBox();
     expect(box).not.toBeNull();
-    expect(box!.height).toBeGreaterThanOrEqual(44);
-    expect(box!.width).toBeGreaterThanOrEqual(44);
+    // Rounded: scaled device emulation reports 43.999999.
+    expect(Math.round(box!.height)).toBeGreaterThanOrEqual(44);
+    expect(Math.round(box!.width)).toBeGreaterThanOrEqual(44);
 
     await context.close();
   });
@@ -290,17 +291,18 @@ test.describe("Client-Side WebP Image Compression & Reference Link Insertion", (
     const editor = page.locator("#content");
     await editor.fill("# Mobile Heading\n\nSome body text.");
 
-    const btnSplit = page.locator("#btnSplit");
-    await btnSplit.click();
+    // No split on phones: the preview takes the editor's place.
+    await expect(page.locator("#btnSplit")).toBeHidden();
+    await page.locator("#btnPreview").click();
 
     const previewPane = page.locator("#previewPane");
     await expect(previewPane).toBeVisible();
-    await expect(editor).toBeVisible();
+    await expect(editor).toBeHidden();
     await expect(page.locator("#previewPane h1")).toHaveText("Mobile Heading");
 
-    // Tapping again closes preview
-    await btnSplit.click();
+    await page.locator("#btnWrite").click();
     await expect(previewPane).toBeHidden();
+    await expect(editor).toBeVisible();
 
     await context.close();
   });

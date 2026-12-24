@@ -1,3 +1,4 @@
+import { ALLOWED_SCHEMES } from "../sanitize-policy";
 import { decodeBase64Url } from "../utils";
 
 export { bytesToBase64Url } from "../utils";
@@ -47,16 +48,20 @@ function isAllowedDataUrl(normalized: string): boolean {
 
 export function isDangerousUrl(rawVal: string): boolean {
   const normalized = normalizeForSchemeCheck(rawVal);
-  if (
-    normalized.startsWith("javascript:") ||
-    normalized.startsWith("vbscript:")
-  ) {
-    return true;
-  }
-  if (normalized.startsWith("data:")) {
-    return !isAllowedDataUrl(normalized);
-  }
-  return false;
+  const scheme = /^([a-z][a-z0-9+.-]*):/.exec(normalized)?.[1];
+  if (!scheme) return false;
+  if (scheme === "data") return !isAllowedDataUrl(normalized);
+  return !ALLOWED_SCHEMES.includes(scheme);
+}
+
+// data: URIs are only ever images, so only image elements may carry them.
+export function isAllowedUrl(tag: string, value: string): boolean {
+  if (isDangerousUrl(value)) return false;
+  return (
+    tag === "img" ||
+    tag === "source" ||
+    !normalizeForSchemeCheck(value).startsWith("data:")
+  );
 }
 
 // srcset holds comma-separated candidates; check each URL separately.
@@ -70,14 +75,41 @@ export function isDangerousSrcset(rawVal: string): boolean {
   return false;
 }
 
-// Matches raster image data URIs (PNG, JPEG, WebP, GIF, AVIF) in base64 or plaintext.
-// Embedded data URIs can be hundreds of kilobytes without creating DOM nodes.
+// Only well-formed base64 raster URIs are exempt from the render limit: they can
+// be hundreds of kilobytes without creating DOM nodes. Anything looser would let
+// arbitrary markup hide behind a `data:image/` prefix.
 const RASTER_DATA_URL_REGEX =
-  /data:image\/(?:png|jpe?g|webp|gif|avif)[^\s'")>]+/gi;
+  /(data:image\/(?:png|jpe?g|webp|gif|avif);base64,)([A-Za-z0-9+/]+={0,2})/gi;
 
 export function stripRasterDataUrls(text: string): string {
   if (!/data:image\//i.test(text)) return text;
   return text.replace(RASTER_DATA_URL_REGEX, "");
+}
+
+/** Swaps large base64 payloads for short tokens; `restore` puts them back. */
+export function maskRasterPayloads(text: string): {
+  masked: string;
+  restore: (html: string) => string;
+} {
+  const payloads: string[] = [];
+  const nonce = Math.random().toString(36).slice(2, 8);
+  const masked = /data:image\//i.test(text)
+    ? text.replace(
+        RASTER_DATA_URL_REGEX,
+        (match, prefix: string, payload: string) => {
+          if (payload.length < 256) return match;
+          return `${prefix}px0b${nonce}n${payloads.push(payload) - 1}q`;
+        },
+      )
+    : text;
+  const token = new RegExp(`px0b${nonce}n(\\d+)q`, "g");
+  return {
+    masked,
+    restore: (html) =>
+      payloads.length
+        ? html.replace(token, (match, i) => payloads[Number(i)] ?? match)
+        : html,
+  };
 }
 
 export async function copyToClipboard(text: string): Promise<boolean> {

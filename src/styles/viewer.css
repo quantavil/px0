@@ -1,0 +1,233 @@
+@import "./_base.css";
+@import "./_markdown.css";
+
+@layer page {
+  .viewer-bar {
+    justify-content: flex-start;
+  }
+
+  .paste-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4rem;
+    min-width: 0;
+    margin-right: auto;
+  }
+
+  .topbar-nav {
+    display: flex;
+    flex-shrink: 0;
+  }
+
+  .paste-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+  }
+
+  #copyLinkBtn {
+    min-height: 34px;
+    margin-right: 0.25rem;
+    padding: 0 0.9rem;
+
+    & svg {
+      width: 15px;
+      height: 15px;
+    }
+  }
+
+  #deleteBtn {
+    display: inline-flex;
+    min-width: var(--control);
+    min-height: var(--control);
+    padding: 0 0.55rem;
+    border-color: transparent;
+    background: transparent;
+    color: var(--text-muted);
+
+    &:hover {
+      color: var(--danger);
+      background: var(--danger-fill);
+    }
+
+    &.armed {
+      background: var(--danger);
+      color: var(--on-danger);
+    }
+
+    &:not(.armed, .failed) #deleteLabel {
+      display: none;
+    }
+  }
+
+  .burn-notice {
+    width: calc(100% - 2rem);
+    max-width: 72ch;
+    margin: 1rem auto 0;
+    padding: 0.7rem 1rem;
+    border: 1px solid var(--danger-line);
+    border-radius: var(--radius);
+    background: var(--danger-fill);
+  }
+
+  #qrPanel {
+    width: calc(100% - 2rem);
+    margin: 1rem auto 0;
+  }
+
+  .viewer-container {
+    flex: 1;
+    width: 100%;
+    max-width: var(--page);
+    margin-inline: auto;
+    padding: 2rem 1.5rem 3rem;
+  }
+
+  .viewer-body {
+    max-width: 72ch;
+    margin-inline: auto;
+    font-size: 1.125rem;
+
+    &:has(.code-view) {
+      max-width: none;
+    }
+  }
+
+  .viewer-msg {
+    color: var(--text-muted);
+    font: 0.95rem var(--sans);
+  }
+
+  /* Unlock card for encrypted pastes opened without a working key. */
+  .unlock-card-wrapper {
+    display: flex;
+    justify-content: center;
+    padding-block: 10vh 2rem;
+  }
+
+  .unlock-card {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.9rem;
+    width: min(28rem, 100%);
+    padding: 1.75rem 1.5rem;
+    text-align: center;
+    background: var(--surface-1);
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius-lg);
+    font: 14px / 1.5 var(--sans);
+
+    & svg {
+      width: 26px;
+      height: 26px;
+      color: var(--accent);
+    }
+
+    & h2 {
+      font-size: 1.15rem;
+    }
+  }
+
+  .unlock-subtitle {
+    color: var(--text-muted);
+  }
+
+  .unlock-form-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    width: 100%;
+  }
+
+  .unlock-input {
+    flex: 1;
+    min-width: 12rem;
+    min-height: 44px;
+    padding: 0 0.8rem;
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius-pill);
+    background: var(--surface-2);
+    font: 16px var(--mono);
+  }
+
+  .btn-unlock-submit {
+    flex-grow: 1;
+  }
+
+  .unlock-err-msg {
+    min-height: 1.2em;
+    color: var(--danger);
+  }
+
+  .toast {
+    position: fixed;
+    left: 50%;
+    bottom: calc(1.25rem + env(safe-area-inset-bottom));
+    translate: -50% 0;
+    max-width: calc(100% - 2rem);
+    padding: 0.5rem 0.9rem;
+    background: var(--surface-2);
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius-pill);
+    font-size: 0.85rem;
+    text-align: center;
+    z-index: 20;
+
+    &:empty {
+      display: none;
+    }
+  }
+}
+
+@layer adapt {
+  @media (max-width: 640px) {
+    .viewer-bar {
+      flex-wrap: wrap;
+    }
+
+    /* Row 1: brand and navigation. Row 2: paste actions. Row 3: badges. */
+    .viewer-bar .topbar-nav {
+      margin-left: auto;
+    }
+
+    .viewer-bar .topbar-actions {
+      order: 1;
+      flex-basis: 100%;
+      flex-wrap: wrap;
+      justify-content: flex-start;
+
+      & .btn-action,
+      & #deleteBtn:not(.armed, .failed) {
+        width: 40px;
+        min-width: 40px;
+      }
+    }
+
+    .paste-meta {
+      order: 2;
+      width: 100%;
+      padding-bottom: 0.25rem;
+    }
+
+    .copy-link-label {
+      display: none;
+    }
+
+    #copyLinkBtn {
+      min-width: 44px;
+      min-height: 44px;
+      margin: 0;
+      padding: 0;
+    }
+
+    .viewer-bar {
+      position: static;
+    }
+
+    .viewer-container {
+      padding: 1.25rem 1rem 2rem;
+    }
+  }
+}

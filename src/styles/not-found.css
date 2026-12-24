@@ -1,0 +1,54 @@
+@import "./_base.css";
+
+@layer page {
+  .not-found-wrapper {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.9rem;
+    width: 100%;
+    max-width: 34rem;
+    margin-inline: auto;
+    padding: 2rem 1.25rem 4rem;
+    text-align: center;
+  }
+
+  .status-code {
+    font: 800 4.5rem / 1 var(--mono);
+    color: var(--accent);
+  }
+
+  .status-icon svg {
+    width: 44px;
+    height: 44px;
+    color: var(--danger);
+  }
+
+  .not-found-title {
+    font-size: 1.5rem;
+  }
+
+  .not-found-subtitle {
+    color: var(--text-muted);
+  }
+
+  #revealBtn {
+    min-height: 46px;
+    padding-inline: 1.4rem;
+
+    & svg {
+      width: 18px;
+      height: 18px;
+    }
+  }
+
+  .reveal-note {
+    color: var(--danger);
+
+    &:empty {
+      display: none;
+    }
+  }
+}

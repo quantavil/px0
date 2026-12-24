@@ -31,6 +31,7 @@ describe("Client-Side WebP Image Compression", () => {
     let drawnHeight = 0;
     let passedQuality = 0;
     let passedMime = "";
+    let filled = "";
 
     const mockBmp = {
       width: bmpWidth,
@@ -62,6 +63,10 @@ describe("Client-Side WebP Image Compression", () => {
       getContext(type: string) {
         if (type !== "2d") return null;
         return {
+          fillStyle: "",
+          fillRect() {
+            filled = this.fillStyle;
+          },
           drawImage(
             _img: unknown,
             _sx: number,
@@ -106,6 +111,7 @@ describe("Client-Side WebP Image Compression", () => {
       }),
       getPassedQuality: () => passedQuality,
       getPassedMime: () => passedMime,
+      getFilled: () => filled,
     };
   }
 
@@ -187,6 +193,7 @@ describe("Client-Side WebP Image Compression", () => {
     const result = await compressImageToWebP(dummyFile);
 
     expect(result).toStartWith("data:image/jpeg;base64,");
+    expect(harness.getFilled()).toBe("#fff");
     expect(harness.getBmpClosed()).toBe(true);
   });
 
@@ -203,6 +210,15 @@ describe("Client-Side WebP Image Compression", () => {
     expect(result).toStartWith("data:image/webp;base64,");
     expect(harness.getCanvasDims()).toEqual({ width: 640, height: 480 });
     expect(harness.getBmpClosed()).toBe(true);
+  });
+
+  test("keeps a small GIF byte for byte so it stays animated", async () => {
+    setupMockBrowserEnvironment();
+    const gif = new File(["GIF89a-frames"], "a.gif", { type: "image/gif" });
+
+    expect(await compressImageToWebP(gif)).toBe(
+      `data:image/gif;base64,${btoa("GIF89a-frames")}`,
+    );
   });
 
   test("closes ImageBitmap even if canvas context fails", async () => {
