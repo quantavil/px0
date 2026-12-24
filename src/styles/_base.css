@@ -346,6 +346,8 @@
   .btn-action.copied,
   .btn-save.copied,
   .btn-ghost.copied {
+    /* Mid-fade between the two fills is unreadable in the dim theme. */
+    transition: none;
     color: var(--ok);
     background: var(--ok-fill);
     border-color: var(--ok-line);

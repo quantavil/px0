@@ -29,10 +29,10 @@ test('New Paste starts empty and leaves the previous draft recoverable', async (
 
 test('large preview has a bounded excerpt while retaining the full editor text', async ({ page }) => {
   await page.goto('/');
-  const text = '## Heading\n\n```js\nconst x = 42;\n```\n\n'.repeat(30000);
+  const text = '## Heading\n\n```js\nconst x = 42;\n```\n\n'.repeat(4000);
   await page.locator('#content').evaluate((el: HTMLTextAreaElement, text) => { el.value = text; el.dispatchEvent(new Event('input', { bubbles: true })); }, text);
   await page.locator('#btnSplit').click();
-  // Laying out 1.1 MB in a textarea alone can take seconds in Chromium.
+  // Just past the render cap; far larger inputs mostly time textarea layout.
   await expect(page.locator('#previewPane')).toContainText('Large paste', { timeout: 20000 });
   expect(await page.locator('#previewPane').locator('*').count()).toBeLessThan(100);
   await expect(page.locator('#content')).toHaveValue(text);
